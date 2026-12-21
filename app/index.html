@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Buddy</title>
+<meta name="claude:search" content="Business Buddy is a question and materials workshop for teachers of AP Business with Personal Finance. Teachers write AP-style multiple-choice question sets with Claude, keep them in a shared question bank tagged to the course's learning objectives, import questions from old tests, build paper assessments with answer keys as Word files, and turn course projects into student worksheets or new project ideas. It looks like a clean teaching tool with tabs for Write, Bank, Import, Assessments, Projects, and Course.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e8ebf1);--muted:light-dark(#596172,#a2aab8);
+--line:light-dark(#e2e5ea,#272c36);--soft:light-dark(#f4f6f9,#171b22);--card:light-dark(#ffffff,#141820);
+--blue:light-dark(#0b4f8a,#7fb6ea);--blue-ink:light-dark(#ffffff,#0f1217);--blue-soft:light-dark(#e6eef7,#16283b);
+--red:light-dark(#c1121f,#ff7b84);--red-soft:light-dark(#fbe7e8,#3a1b1e);--ok:light-dark(#1e6b3a,#7fd39c);--ok-soft:light-dark(#e5f3ea,#16301f);
+--warn:light-dark(#8a5a00,#f2c35b);--warn-soft:light-dark(#fbf1dc,#33290f);
+--band:light-dark(#0b4f8a,#0c2338);--band-ink:#ffffff;
+--serif:"Literata",Georgia,"Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip}
+h1,h2,h3{font-family:var(--serif);line-height:1.1;margin:0}
+h2{font-size:clamp(24px,3.2vw,32px);font-weight:600}
+h3{font-size:19px;font-weight:600}
+p{margin:0 0 .6em}
+a{color:var(--blue)}
+pre,.scroll{overflow-x:auto}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{font-size:16px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%;min-height:44px}
+textarea{min-height:88px;resize:vertical;line-height:1.45}
+input[type=checkbox],input[type=radio]{width:20px;height:20px;min-height:0;accent-color:var(--blue);flex:none;margin:0}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--blue) 55%,transparent);outline-offset:2px}
+label{font-size:14px;color:var(--muted);display:block}
+label>input,label>select,label>textarea{margin-top:4px;color:var(--ink)}
+button{cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:9px 14px;min-height:44px;font-weight:600;font-size:15px}
+button:hover{border-color:var(--blue)}
+button.pri{background:var(--blue);color:var(--blue-ink);border-color:var(--blue)}
+button.pri:hover{filter:brightness(1.08)}
+button.link{border:0;background:none;color:var(--blue);padding:6px 8px;min-height:36px;font-weight:600}
+button.danger{color:var(--red)}
+button:disabled{opacity:.55;cursor:default}
+.top{background:var(--band);color:var(--band-ink);padding:18px max(4vw,16px) 0}
+.brand{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.brand h1{font-size:clamp(28px,4vw,40px);font-weight:700}
+.brand span{opacity:.85;font-size:15px}
+.who{margin-left:auto;font-size:14px;opacity:.85}
+nav{display:flex;gap:4px;margin-top:14px;overflow-x:auto}
+nav a{color:var(--band-ink);text-decoration:none;padding:11px 16px;border-radius:8px 8px 0 0;font-weight:600;opacity:.82;white-space:nowrap}
+nav a:hover{opacity:1}
+nav a[aria-current=page]{background:var(--bg);color:var(--ink);opacity:1}
+main{padding:24px max(4vw,16px) 64px;max-width:1240px;margin:0 auto}
+section[data-view]{display:none}section[data-view].on{display:block}
+.lead{color:var(--muted);max-width:70ch;margin:6px 0 18px}
+.grid2{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--soft);border-radius:12px;padding:18px;display:grid;gap:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 140px}
+.row>button,.row>.fit{flex:0 0 auto}
+.chk{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;cursor:pointer}
+.chk input{margin-top:2px}
+.los{display:grid;gap:8px;max-height:280px;overflow:auto;padding-right:4px}
+.los .chk b{font-weight:600}
+.muted{color:var(--muted)}.small{font-size:14px}
+.status{font-size:15px;color:var(--muted);min-height:1.5em}
+.status.err{color:var(--red)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 0;position:sticky;top:0;background:var(--bg);z-index:2;border-bottom:1px solid var(--line);margin-bottom:14px}
+.bar .grow{flex:1}
+.cards{display:grid;gap:18px}
+.group{border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
+.scen{background:var(--soft);padding:16px 18px;border-bottom:1px solid var(--line)}
+.scen h3{margin-bottom:6px}
+.scen .txt{white-space:pre-wrap;max-width:75ch}
+.q{padding:16px 18px;display:grid;gap:10px}
+.q+.q{border-top:1px solid var(--line)}
+.qhead{display:flex;gap:12px;align-items:flex-start}
+.qnum{font-family:var(--serif);font-weight:700;font-size:18px;min-width:1.6em}
+.stem{white-space:pre-wrap;flex:1}
+ol.ch{list-style:none;margin:0;padding:0 0 0 2.6em;display:grid;gap:4px}
+ol.ch li{padding:4px 8px;border-radius:6px}
+ol.ch li.ok{background:var(--ok-soft);color:var(--ok);font-weight:600}
+.expl{font-size:15px;color:var(--muted);padding-left:2.6em}
+.chips{display:flex;gap:6px;flex-wrap:wrap;padding-left:2.6em}
+.chip{font-size:13px;padding:3px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-weight:600;cursor:default}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.warn{background:var(--warn-soft);color:var(--warn)}.chip.bad{background:var(--red-soft);color:var(--red)}.chip.grey{background:var(--soft);color:var(--muted)}
+.acts{display:flex;gap:4px;flex-wrap:wrap;padding-left:2.2em}
+table.data{border-collapse:collapse;margin-top:10px;font-size:15px;background:var(--card)}
+table.data caption{text-align:left;font-weight:600;padding-bottom:6px}
+table.data th,table.data td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+table.data th{background:var(--blue-soft)}
+.edit{display:grid;gap:10px;padding:14px 18px;background:var(--soft)}
+.edit .crow{display:flex;gap:8px;align-items:center}
+.edit .crow input[type=text]{flex:1}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:32px;text-align:center;color:var(--muted)}
+.empty h3{color:var(--ink);margin-bottom:6px}
+.thinking{display:flex;gap:12px;align-items:center;padding:18px;border-radius:12px;background:var(--blue-soft);color:var(--blue);font-weight:600}
+.dots{width:22px;height:22px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.dots{animation:none}}
+.cov{display:grid;gap:26px}
+.unit h3{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.unit h3 small{font-family:var(--sans);font-size:14px;color:var(--muted);font-weight:400}
+.trow{display:grid;grid-template-columns:3.2em minmax(0,1fr) minmax(90px,28%) auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.trow .tn{font-weight:700;font-family:var(--serif)}
+.meter{height:12px;background:var(--soft);border-radius:6px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--blue)}
+.trow .cnt{font-size:14px;color:var(--muted);white-space:nowrap}
+@media(max-width:600px){.trow{grid-template-columns:2.8em minmax(0,1fr) auto}.trow .meter{display:none}}
+.list{display:grid;gap:10px}
+.item{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--card)}
+.item .grow{flex:1 1 200px}
+.item b{font-family:var(--serif);font-size:18px}
+.ws{border:1px solid var(--line);border-radius:12px;padding:22px;background:var(--card);display:grid;gap:14px;max-width:860px}
+.ws h2{font-size:26px}
+.ws .sec h3{margin:8px 0 6px}
+.ws .task{padding:8px 0 8px 1.6em;position:relative}
+.ws .task::before{content:attr(data-n);position:absolute;left:0;font-weight:700}
+.ws .lines{border-bottom:1px solid var(--line);height:1.6em}
+.ws .key{background:var(--warn-soft);border-radius:8px;padding:12px 14px}
+.idea{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--card);display:grid;gap:8px}
+.tabs2{display:flex;gap:6px;flex-wrap:wrap}
+.tabs2 button[aria-pressed=true]{background:var(--blue);color:var(--blue-ink);border-color:var(--blue)}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:12px 14px;font-size:15px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:10px;font-weight:600;z-index:9;max-width:90vw}
+.hide{display:none!important}
+details summary{cursor:pointer;font-weight:600;padding:6px 0}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><h1>Business Buddy</h1><span>AP Business with Personal Finance</span><span class="who" id="who"></span></div>
+  <nav id="nav" aria-label="Sections">
+    <a href="#write">Write</a><a href="#bank">Bank</a><a href="#import">Import</a><a href="#assessments">Assessments</a><a href="#projects">Projects</a><a href="#course">Course</a>
+  </nav>
+</header>
+<main>
+  <div id="offline" class="note hide" style="margin-bottom:16px"></div>
+
+  <!-- WRITE -->
+  <section data-view="write">
+    <h2>Write questions</h2>
+    <p class="lead">Pick a topic and Claude drafts AP-style multiple-choice questions tagged to the CED's learning objectives and essential knowledge. Check the ones you like and save them to the shared bank.</p>
+    <div class="grid2">
+      <form class="panel" id="wForm">
+        <label>Unit<select id="wUnit"></select></label>
+        <label>Topic<select id="wTopic"></select></label>
+        <div><label>Learning objectives</label><div class="los" id="wLos"></div></div>
+        <div class="row">
+          <label>How many<select id="wCount"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
+          <label>Difficulty<select id="wDiff"><option>Mixed</option><option>Easier</option><option selected>AP exam level</option><option>Harder</option></select></label>
+        </div>
+        <label>Format<select id="wFormat">
+          <option value="set">One set sharing a scenario (like the AP exam)</option>
+          <option value="single">Standalone questions</option></select></label>
+        <label>Scenario data<select id="wData">
+          <option value="auto">Claude decides</option><option value="table">Include a data table</option><option value="text">Text only</option></select></label>
+        <label>Skill focus<select id="wSkill"><option value="">Any skill</option></select></label>
+        <label>Anything else? <span class="muted">(optional)</span><textarea id="wExtra" placeholder="e.g. Use a food truck business. Include one calculation question on gross profit margin."></textarea></label>
+        <label class="chk"><input type="checkbox" id="wDeep"> Think harder (slower, for tricky topics)</label>
+        <button class="pri" id="wGo" type="submit">Write questions</button>
+        <div class="status" id="wStatus"></div>
+      </form>
+      <div>
+        <div class="bar" id="wBar">
+          <span class="grow muted" id="wInfo">Drafts appear here.</span>
+          <button class="link" id="wAll" type="button">Select all</button>
+          <button class="pri" id="wSave" type="button" disabled>Save selected to bank</button>
+        </div>
+        <div id="wOut" class="cards"></div>
+        <form class="panel hide" id="wMore" style="margin-top:18px">
+          <label>Ask for changes to these drafts<textarea id="wMoreTxt" placeholder="e.g. Make choice D in question 2 more plausible. Replace question 3 with one about penetration pricing."></textarea></label>
+          <div class="row"><button class="pri fit" id="wMoreGo" type="submit">Revise drafts</button><button class="fit" type="button" id="wClear">Clear drafts</button></div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- BANK -->
+  <section data-view="bank">
+    <h2>Question bank</h2>
+    <p class="lead" id="bLead">Every saved question, shared between you and your colleagues.</p>
+    <div class="panel" style="margin-bottom:6px">
+      <div class="row">
+        <label>Search<input id="bSearch" type="search" placeholder="Words, or a code like 2.5.A"></label>
+        <label>Unit<select id="bUnit"><option value="">All units</option></select></label>
+        <label>Topic<select id="bTopic"><option value="">All topics</option></select></label>
+        <label>Use<select id="bUse"><option value="">Any</option><option value="unused">Not on an assessment</option><option value="used">On an assessment</option></select></label>
+        <label>Added by<select id="bBy"><option value="">Anyone</option></select></label>
+      </div>
+    </div>
+    <div class="bar">
+      <span class="grow muted" id="bInfo"></span>
+      <select id="bAsm" class="fit" style="width:auto;max-width:260px" aria-label="Assessment"></select>
+      <button class="pri" id="bAdd" type="button" disabled>Add selected to assessment</button>
+    </div>
+    <div id="bOut" class="cards"></div>
+  </section>
+
+  <!-- IMPORT -->
+  <section data-view="import">
+    <h2>Import from a test</h2>
+    <p class="lead">Upload a test you already have (PDF, Word, or text) or paste its questions. Claude pulls out the multiple-choice questions, keeps their wording, and suggests learning objective and essential knowledge codes. Check them, then save to the bank.</p>
+    <div class="grid2">
+      <form class="panel" id="iForm">
+        <label>File<input type="file" id="iFile" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"></label>
+        <label>…or paste the questions<textarea id="iPaste" placeholder="Paste test questions here"></textarea></label>
+        <label class="chk"><input type="checkbox" id="iAsm"> Also make an assessment from these questions</label>
+        <label id="iAsmNameL" class="hide">Assessment name<input id="iAsmName" placeholder="e.g. Unit 2 Test"></label>
+        <button class="pri" id="iGo" type="submit">Find questions</button>
+        <div class="status" id="iStatus"></div>
+        <p class="small muted">Only the test itself is sent to Claude.</p>
+      </form>
+      <div>
+        <div class="bar">
+          <span class="grow muted" id="iInfo">Questions found in your test appear here.</span>
+          <button class="link" id="iAll" type="button">Select all</button>
+          <button class="pri" id="iSave" type="button" disabled>Save selected to bank</button>
+        </div>
+        <div id="iOut" class="cards"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ASSESSMENTS -->
+  <section data-view="assessments">
+    <div id="aList">
+      <h2>Assessments</h2>
+      <p class="lead">Build a paper test from the bank, then download a student copy and answer key as Word files.</p>
+      <form class="row panel" id="aNew" style="margin-bottom:18px">
+        <label>New assessment<input id="aNewName" placeholder="e.g. Unit 2 Quiz: Pricing"></label>
+        <button class="pri fit" type="submit">Create</button>
+      </form>
+      <div id="aItems" class="list"></div>
+    </div>
+    <div id="aDetail" class="hide"></div>
+  </section>
+
+  <!-- PROJECTS -->
+  <section data-view="projects">
+    <h2>Projects: worksheets and ideas</h2>
+    <p class="lead">Start from the CED's Business Canvas or Financial Advisor project, or upload your own project instructions. Make a guided student worksheet, or brainstorm new projects in the same spirit.</p>
+    <div class="grid2">
+      <form class="panel" id="pForm">
+        <div class="tabs2" role="group" aria-label="What to make">
+          <button type="button" id="pModeW" aria-pressed="true">Guided worksheet</button>
+          <button type="button" id="pModeI" aria-pressed="false">New project ideas</button>
+        </div>
+        <label>Source<select id="pSrc"></select></label>
+        <div id="pSecWrap"><label>Sections to use</label><div class="los" id="pSecs"></div></div>
+        <label id="pFileL" class="hide">Project file (PDF, Word, or text)<input type="file" id="pFile" accept=".pdf,.docx,.txt"></label>
+        <div id="pWOpts" class="row">
+          <label>Support<select id="pScaf"><option>Standard</option><option>Extra scaffolding</option><option>Challenge / extension</option></select></label>
+          <label>Length<select id="pLen"><option>1–2 pages</option><option selected>2–3 pages</option><option>4+ pages</option></select></label>
+        </div>
+        <div id="pIOpts" class="row hide">
+          <label>How many ideas<select id="pN"><option>3</option><option selected>4</option><option>5</option></select></label>
+          <label>Length<select id="pDays"><option>1–2 class periods</option><option selected>3–5 class periods</option><option>1–2 weeks</option></select></label>
+        </div>
+        <label class="chk" id="pKeyL"><input type="checkbox" id="pKey" checked> Include a teacher key</label>
+        <label>Anything else? <span class="muted">(optional)</span><textarea id="pExtra" placeholder="e.g. Focus on Task 2. Students work in pairs. Use a local coffee shop."></textarea></label>
+        <button class="pri" id="pGo" type="submit">Make worksheet</button>
+        <div class="status" id="pStatus"></div>
+      </form>
+      <div>
+        <div id="pOut"></div>
+        <div style="margin-top:28px"><h3 style="margin-bottom:10px">Saved worksheets</h3><div id="pSaved" class="list"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- COURSE -->
+  <section data-view="course">
+    <h2 id="cTitle">Bank coverage by topic</h2>
+    <p class="lead">How many saved questions each CED topic has, and how many of its learning objectives they cover. Select Write to fill a gap.</p>
+    <div id="cOut" class="cov"></div>
+    <div class="panel" style="margin-top:32px">
+      <h3>Backup and deleted questions</h3>
+      <p class="small muted">Download everything (questions, scenarios, assessments, worksheets) as one file you can keep. Deleted questions can be restored below.</p>
+      <div class="row"><button class="fit" id="cBackup" type="button">Download backup (.json)</button></div>
+      <div id="cDeleted" class="list"></div>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast hide" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
