@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Buddy sync test</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#1d232b,#e6e9ee);--muted:light-dark(#5b6573,#9aa4b2);--line:light-dark(#d9dee5,#2e3642);--bg:light-dark(#fff,#14181d);--panel:light-dark(#f4f6f9,#1b2027);--pri:light-dark(#0b4f8a,#5aa0e0);--ok:light-dark(#1d7a3f,#5fcf8a);--bad:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:760px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:26px;margin:0 0 4px}
+p.lead{color:var(--muted);margin:0 0 20px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+ol{padding-left:1.3em;margin:0;display:grid;gap:8px}
+li .st{font-weight:600}
+li.ok .st{color:var(--ok)} li.bad .st{color:var(--bad)} li.run .st{color:var(--pri)}
+li .note{color:var(--muted);font-size:14px;word-break:break-word}
+label{display:block;margin:6px 0}
+select{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);max-width:100%}
+</style>
+</head>
+<body>
+<main>
+  <h1>Business Buddy sync test</h1>
+  <p class="lead">Checks whether Business Buddy can keep a teacher's bank in a shared Google Drive folder and load its code from GitHub. It makes a few small test files in the folder and moves them to the trash at the end. Nothing else in your Drive is touched.</p>
+  <div class="panel">
+    <label>Shared folder <select id="folder"><option value="">Looking for folders named “Business Buddy”…</option></select></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="pri" id="go" disabled>Run all checks</button>
+      <button id="mk" hidden>Make a “Business Buddy sync test” folder</button>
+    </div>
+    <p id="msg" class="note" style="color:var(--muted);margin:10px 0 0"></p>
+  </div>
+  <div class="panel"><ol id="steps"></ol></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const DRIVE = 'Google Drive';
+const STEPS = [
+  ['cdn', 'Load code from GitHub through jsDelivr'],
+  ['conn', 'Google Drive is connected'],
+  ['small', 'Save a small bank file to the folder'],
+  ['readSmall', 'Read it back exactly'],
+  ['big', 'Save a large bank file (about 1.5 MB)'],
+  ['readBig', 'Read the large file back exactly'],
+  ['list', 'List the bank files in the folder'],
+  ['trash', 'Move the test files to the trash']
+];
+let mcp = null, db = null, runId = String(Date.now());
+const made = [];
+$('steps').innerHTML = STEPS.map(([k, t]) => `<li id="s_${k}"><span class="st">Not run</span> · ${t}<div class="note"></div></li>`).join('');
+function mark(k, state, note) {
+  const li = $('s_' + k); li.className = state;
+  li.querySelector('.st').textContent = { ok: 'Passed', bad: 'Failed', run: 'Running…', skip: 'Skipped' }[state] || state;
+  li.querySelector('.note').textContent = note || '';
+}
+const short = v => { try { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 1500 ? s.slice(0, 1500) + '…' : s; } catch { return String(v); } };
+const keysOf = v => v && typeof v === 'object' ? Object.keys(v).slice(0, 30) : [typeof v];
+async function log(step, ok, extra) {
+  if (!db) return;
+  try { await db.collection('log').doc().set({ run: runId, step, ok, at: Date.now(), ...extra }); } catch {}
+}
+function errInfo(e) { return { code: (e && e.code) || 'error', message: short((e && e.message) || String(e)), result: e && e.result ? short(e.result) : '' }; }
+async function call(tool, input) { const r = await mcp.callTool(DRIVE, tool, input, { cache: false }); return r; }
+
+// Finding fields without knowing the exact answer shapes ahead of time.
+function filesOf(p) { if (!p || typeof p !== 'object') return []; for (const k of ['files', 'items', 'results']) if (Array.isArray(p[k])) return p[k]; return Array.isArray(p) ? p : []; }
+function idOf(p) { if (!p || typeof p !== 'object') return ''; return p.id || (p.file && p.file.id) || (p.result && p.result.id) || ''; }
+function b64Of(p) {
+  if (typeof p === 'string') return p;
+  if (!p || typeof p !== 'object') return '';
+  for (const k of ['content', 'data', 'base64Content', 'contents', 'blob', 'bytes']) if (typeof p[k] === 'string') return p[k];
+  let best = ''; for (const v of Object.values(p)) { const s = b64Of(v); if (s.length > best.length) best = s; } return best;
+}
+function decode(b64) { const bin = atob(b64.replace(/\s+/g, '')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new TextDecoder().decode(u); }
+function bankText(sizeKb) {
+  const q = []; let i = 0; const base = { app: 'Business Buddy', test: runId, questions: {} };
+  while (JSON.stringify(base).length < sizeKb * 1024) { base.questions['t' + i] = { stem: `Test question ${i}: Which of the following best describes opportunity cost? “Quotes”, accents é, and symbols $ % & < >.`, choices: ['A', 'B', 'C', 'D'], answer: i % 4, at: Date.now() }; i++; }
+  return JSON.stringify(base);
+}
+
+async function findFolders() {
+  try {
+    const r = await call('search_files', { query: "mimeType = 'application/vnd.google-apps.folder' and title contains 'Business Buddy' and trashed = false", excludeContentSnippets: true, pageSize: 20 });
+    const fs = filesOf(r.payload);
+    await log('folders', true, { keys: keysOf(r.payload), sample: short(r.payload), count: fs.length });
+    $('folder').innerHTML = fs.length ? fs.map(f => `<option value="${String(f.id).replace(/"/g, '')}"></option>`).join('') : '<option value="">No folder named “Business Buddy” yet</option>';
+    fs.forEach((f, i) => { $('folder').options[i].textContent = f.title || f.name || f.id; });
+    $('mk').hidden = !!fs.length; $('go').disabled = !fs.length;
+    mark('conn', 'ok', 'Your Google Drive answered.');
+  } catch (e) {
+    const x = errInfo(e); await log('folders', false, x);
+    mark('conn', 'bad', x.code === 'server_not_connected' ? 'Google Drive isn’t connected. Connect it in claude.ai Settings → Connectors, then reload this page.' : x.code === 'not_in_manifest' ? 'Google Drive was declined for this page. Allow it to continue.' : `${x.code}: ${x.message}`);
+    $('folder').innerHTML = '<option value="">Couldn’t reach Google Drive</option>';
+  }
+}
+$('mk').onclick = async () => {
+  $('mk').disabled = true;
+  try { const r = await call('create_file', { title: 'Business Buddy sync test', contentMimeType: 'application/vnd.google-apps.folder' }); await log('mkfolder', true, { keys: keysOf(r.payload), sample: short(r.payload) }); await findFolders(); }
+  catch (e) { const x = errInfo(e); await log('mkfolder', false, x); $('msg').textContent = 'Couldn’t make the folder: ' + x.code; }
+  finally { $('mk').disabled = false; }
+};
+
+async function step(k, fn) {
+  mark(k, 'run'); const t = performance.now();
+  try { const note = await fn(); const ms = Math.round(performance.now() - t); mark(k, 'ok', note + ` (${(ms / 1000).toFixed(1)} s)`); await log(k, true, { ms, note }); return true; }
+  catch (e) { const x = errInfo(e); mark(k, 'bad', `${x.code}: ${x.message}`); await log(k, false, x); return false; }
+}
+
+$('go').onclick = async () => {
+  const folder = $('folder').value; if (!folder) return;
+  $('go').disabled = true; runId = String(Date.now()); made.length = 0;
+  const small = bankText(4), big = bankText(1500);
+  let smallId = '', bigId = '';
+
+  await step('cdn', () => new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/gh/jquery/jquery@3.7.1/dist/jquery.min.js';
+    s.onload = () => window.jQuery ? res('A script from a GitHub repository loaded.') : rej({ code: 'not_loaded', message: 'The script loaded but did nothing.' });
+    s.onerror = () => rej({ code: 'blocked', message: 'The page wasn’t allowed to load it.' }); document.head.append(s);
+  }));
+
+  const okSmall = await step('small', async () => {
+    const r = await call('create_file', { title: `Business Buddy bank - test - ${runId}.json`, parentId: folder, textContent: small, contentMimeType: 'application/json', disableConversionToGoogleType: true });
+    smallId = idOf(r.payload); await log('small-shape', true, { keys: keysOf(r.payload), sample: short(r.payload) });
+    if (!smallId) throw { code: 'no_id', message: 'Saved, but the answer had no file id: ' + short(r.payload).slice(0, 300) };
+    made.push(smallId); return `Saved ${(small.length / 1024).toFixed(0)} KB.`;
+  });
+  if (okSmall) await step('readSmall', async () => {
+    const r = await call('download_file_content', { fileId: smallId });
+    await log('readSmall-shape', true, { keys: keysOf(r.payload), sample: short(r.payload).slice(0, 600) });
+    const txt = decode(b64Of(r.payload));
+    if (txt !== small) throw { code: 'mismatch', message: `Read ${txt.length} characters; expected ${small.length}.` };
+    return 'Matched character for character.';
+  }); else mark('readSmall', 'skip');
+
+  const okBig = await step('big', async () => {
+    const lt = await mcp.listTools().catch(() => ({}));
+    const input = { title: `Business Buddy bank - test big - ${runId}.json`, parentId: folder, contentMimeType: 'application/json', disableConversionToGoogleType: true };
+    let how;
+    if (lt.fileArgs) { input.base64Content = { $file: { data: new Blob([big], { type: 'application/json' }), name: 'bank.json', type: 'application/json' } }; how = 'as a file'; }
+    else { input.textContent = big; how = 'as text (no file route here)'; }
+    let r;
+    try { r = await call('create_file', input); }
+    catch (e) {
+      if (!lt.fileArgs || e.code !== 'bad_request') throw e;
+      input.base64Content = { $file: { data: new Blob([big], { type: 'text/plain' }), name: 'bank.txt', type: 'text/plain' } }; input.contentMimeType = 'text/plain'; how = 'as a text file';
+      r = await call('create_file', input);
+    }
+    bigId = idOf(r.payload); if (!bigId) throw { code: 'no_id', message: short(r.payload).slice(0, 300) };
+    made.push(bigId); return `Saved ${(big.length / 1048576).toFixed(2)} MB ${how}.`;
+  });
+  if (okBig) await step('readBig', async () => {
+    const r = await call('download_file_content', { fileId: bigId });
+    const txt = decode(b64Of(r.payload));
+    if (txt !== big) throw { code: 'mismatch', message: `Read ${txt.length} characters; expected ${big.length}.` };
+    return 'Matched character for character.';
+  }); else mark('readBig', 'skip');
+
+  await step('list', async () => {
+    const r = await call('search_files', { query: `parentId = '${folder}' and title contains 'Business Buddy bank' and trashed = false`, excludeContentSnippets: true, includeRichMetadata: true, orderBy: 'modifiedTime desc', pageSize: 50 });
+    const fs = filesOf(r.payload); await log('list-shape', true, { keys: keysOf(r.payload), sample: short(r.payload) });
+    const mine = made.filter(id => fs.some(f => f.id === id)).length;
+    return `${fs.length} bank file${fs.length === 1 ? '' : 's'} in the folder, including ${mine} of the ${made.length} just saved.`;
+  });
+
+  await step('trash', async () => {
+    for (const id of made) await call('trash_file', { fileId: id });
+    return `Moved ${made.length} test file${made.length === 1 ? '' : 's'} to the trash.`;
+  });
+  $('go').disabled = false;
+  $('msg').textContent = 'Done. Results were also saved for Claude to read.';
+};
+
+(async () => {
+  db = await claude.use('db');
+  mcp = await claude.use('mcp');
+  if (!mcp) { mark('conn', 'bad', 'This page can’t use connectors here. Open it on claude.ai.'); return; }
+  findFolders();
+})();
+</script>
+</body>
+</html>
