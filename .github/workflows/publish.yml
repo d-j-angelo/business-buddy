@@ -14,8 +14,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -30,5 +30,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Tell jsDelivr to serve the new version now
         run: |
-          sleep 20
+          # npm takes a few minutes to process a new version; refreshing jsDelivr before then does nothing.
+          V=1.0.${{ github.run_number }}
+          for i in $(seq 1 30); do
+            curl -fsS "https://registry.npmjs.org/ap-business-buddy/$V" >/dev/null 2>&1 && break
+            sleep 20
+          done
           curl -fsS "https://purge.jsdelivr.net/npm/ap-business-buddy@1/dist/boot.js" || echo "Purge failed; copies update within about 12 hours instead."
