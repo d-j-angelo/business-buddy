@@ -343,9 +343,9 @@ ${SCHEMA}`;
 }
 async function writeGo(e) {
   e.preventDefault();
-  if (!$('wLos').querySelector('input:checked')) return status('wStatus', 'Check at least one learning objective.', true);
   saveWForm();
-  if (S.wMode === 'frq') return writeFrqGo();
+  if (S.wMode === 'frq') { saveScope(); return writeFrqGo(); }
+  if (!$('wLos').querySelector('input:checked')) return status('wStatus', 'Check at least one learning objective.', true);
   const topic = $('wTopic').value;
   const busy = thinking($('wOut'), 'Claude is writing your questions');
   $('wGo').disabled = true; status('wStatus', '');
@@ -837,8 +837,16 @@ async function docxKit() {
   return { D, P, table, doc, chart, blob: d => D.Packer.toBlob(d) };
 }
 async function frqFigs(K, f, out) {
-  if (f.text) for (const para of f.text.split(/\n\s*\n/)) out.push(K.P(para, { keep: true }));
-  if (f.table) { if (f.table.title) out.push(K.P(f.table.title, { bold: true, center: true, keep: true, after: 60 })); out.push(K.table(f.table.columns, f.table.rows)); out.push(K.P('', { after: 120 })); }
+  let buf = [];
+  const flush = () => { if (buf.length) out.push(K.P(buf.join('\n'), {})); buf = []; };
+  for (const line of (f.text || '').split('\n')) {
+    const h = line.match(/^# (.+)/);
+    if (h) { flush(); out.push(K.P(h[1], { bold: true, before: 160, keep: true, after: 60 })); }
+    else if (!line.trim()) flush();
+    else buf.push(line.trim());
+  }
+  flush();
+  for (const t of f.tables || []) { if (t.title) out.push(K.P(t.title, { bold: true, center: true, keep: true, after: 60, before: 120 })); out.push(K.table(t.columns, t.rows)); out.push(K.P('', { after: 120 })); }
   for (const c of f.charts || []) { const im = await K.chart(c); if (im) out.push(im); }
 }
 async function asmDocx(a, mode) {
@@ -868,12 +876,19 @@ async function asmDocx(a, mode) {
       out.push(P('Directions: Respond to all parts of each question. Use complete sentences, and use data from the scenario where a part asks for it.', { italic: true, after: 200 }));
       for (let i = 0; i < frqs.length; i++) {
         const f = frqs[i];
-        out.push(P(`Question ${i + 1}: ${(FRQ_TYPES[f.type] || FRQ_TYPES.q3).name} (${frqPoints(f)} points)`, { bold: true, before: i ? 360 : 120, keep: true, pageBreak: i > 0 }));
+        const T = FRQ_TYPES[f.type] || FRQ_TYPES.q3;
+        out.push(P(`Question ${i + 1}: ${T.name} (${ptsTxt(frqPoints(f))})`, { bold: true, before: i ? 360 : 120, keep: true, pageBreak: i > 0 }));
+        out.push(P(`Suggested time: ${T.time}.`, { italic: true, size: 20, after: 120 }));
+        if (f.leadin && f.type === 'q4') out.push(P(f.leadin, { italic: true }));
         await frqFigs(K, f, out);
-        if (f.leadin) out.push(P(f.leadin, { before: 120 }));
-        out.push(P(`Respond to parts ${partsList(f)}.`, { bold: true, keep: true }));
+        if (f.leadin && f.type !== 'q4') out.push(P(f.leadin, { before: 120 }));
+        out.push(P(`Respond to parts ${partsList(f)}.`, { bold: true, keep: true, before: 120, pageBreak: f.type === 'q4' }));
+        let last = '';
         for (const p of f.parts) {
-          out.push(P(`(${p.label})\t${p.prompt}`, { indent: 440, hang: 440, before: 160, keep: true }));
+          const L = letterOf(p), sub = subOf(p);
+          if (sub && L !== last) out.push(P(`(${L})\t${p.intro || ''}`, { indent: 440, hang: 440, before: 200, keep: true }));
+          last = L;
+          out.push(sub ? P(`${sub}.\t${p.prompt}`, { indent: 1000, hang: 520, before: 120, keep: true }) : P(`(${L})\t${p.prompt}`, { indent: 440, hang: 440, before: 160, keep: true }));
           for (let l = 0; l < p.lines; l++) out.push(P('', { line: true, before: 300, after: 0, keep: l < p.lines - 1 }));
         }
       }
@@ -891,15 +906,19 @@ async function asmDocx(a, mode) {
     }
     for (let i = 0; i < frqs.length; i++) {
       const f = frqs[i];
-      out.push(P(`Scoring Guidelines for Question ${i + 1}: ${(FRQ_TYPES[f.type] || FRQ_TYPES.q3).name} (${frqPoints(f)} points)`, { bold: true, size: 26, before: 200, pageBreak: i > 0 || groups.length > 0 }));
+      out.push(P(`Scoring Guidelines for Question ${i + 1}: ${(FRQ_TYPES[f.type] || FRQ_TYPES.q3).name} (${ptsTxt(frqPoints(f))})`, { bold: true, size: 26, before: 200, pageBreak: i > 0 || groups.length > 0 }));
       const codes = [...f.lo, ...f.skills.map(s => 'Skill ' + s)].join(', ');
       if (codes) out.push(P(codes, { italic: true, size: 20, after: 160 }));
+      const guide = (g, pts) => {
+        if (g.examples.length) { out.push(P(`Examples that earn ${pts > 1 ? pts + ' points' : 'this point'} include the following:`, { keep: true, after: 60 })); for (const x of g.examples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
+        if (g.nonexamples.length) { out.push(P(`Examples that do not earn ${pts > 1 ? 'full credit' : 'this point'}:`, { before: 80, keep: true, after: 60 })); for (const x of g.nonexamples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
+        if (g.notes) out.push(P('Scoring notes: ' + g.notes, { before: 80, italic: true }));
+      };
       for (const p of f.parts) {
-        out.push(P(`(${p.label}) ${p.prompt}`, { bold: true, before: 200, keep: true }));
-        out.push(P(`${p.points} point${p.points > 1 ? 's' : ''}`, { italic: true, keep: true, after: 80 }));
-        if (p.examples.length) { out.push(P('Examples that earn this point include the following:', { keep: true, after: 60 })); for (const x of p.examples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
-        if (p.nonexamples.length) { out.push(P('Examples that do not earn this point:', { before: 80, keep: true, after: 60 })); for (const x of p.nonexamples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
-        if (p.notes) out.push(P('Scoring notes: ' + p.notes, { before: 80, italic: true }));
+        out.push(P(`${partName(p)}: ${p.prompt}`, { bold: true, before: 200, keep: true }));
+        out.push(P(ptsTxt(partPts(p)), { italic: true, keep: true, after: 80 }));
+        if (p.rows) for (const r of p.rows) { out.push(P(`${r.name} (${ptsTxt(r.points)})`, { bold: true, before: 120, keep: true, after: 60 })); guide(r, r.points); }
+        else guide(p, 1);
       }
     }
   }
@@ -1140,52 +1159,93 @@ async function wsDocx(d) {
 
 /* ---------- FREE RESPONSE ---------- */
 const FRQ_TYPES = {
-  q2: { name: 'Personal Finance', num: 2, sample: 'frq_q2', desc: `Question 2: Personal Finance (3 points; about 12–13 minutes). A scenario describes a fictional individual's or household's financial situation, including quantitative data (for example assets and liabilities, income, expenses, debts, or savings, shown in a table or chart) and their goals. It assesses students' ability to interpret the data and explain how the individual or household could achieve their financial goals. Skill categories 1 and 3. Typical parts: (A) identify something from the data, often requiring a calculation such as a difference, total, or net worth; (B) describe a financial challenge or opportunity shown in the scenario; (C) explain how a specific action could help achieve one of their goals. A lead-in casts the student as a financial advisor.` },
-  q3: { name: 'Business Concept Application', num: 3, sample: 'frq_q3', desc: `Question 3: Business Concept Application (3 points; about 12–13 minutes). A scenario describes a fictional business that is gathering evidence to inform strategic planning, usually with one or two figures (charts or tables). It assesses students' ability to interpret business data and explain how the business could achieve its goals. Skill category 1. Typical parts: (A) describe a concept, method, or factor shown in the scenario; (B) describe a finding revealed by the data; (C) explain how the business could use a finding to achieve a business goal.` }
+  q2: { name: 'Personal Finance', num: 2, sample: 'frq_q2', time: 'about 12–13 minutes', los: '3.1.A, 3.1.B, 3.1.C, 3.7.C, 4.1.D',
+    desc: `Question 2: Personal Finance (3 points; about 12–13 minutes). A scenario describes a fictional individual's or household's financial situation, including quantitative data (for example assets and liabilities, income, expenses, debts, or savings, shown in a table or chart) and their goals. It assesses students' ability to interpret the data and explain how the individual or household could achieve their financial goals. Skill categories 1 and 3. Typical parts: (A) identify something from the data, often requiring a calculation such as a difference, total, or net worth; (B) describe a financial challenge or opportunity shown in the scenario; (C) explain how a specific action could help achieve one of their goals. A lead-in casts the student as a financial advisor.` },
+  q3: { name: 'Business Concept Application', num: 3, sample: 'frq_q3', time: 'about 12–13 minutes', los: '1.2.B, 1.7.D, 2.3.B, 2.3.D, 2.4.A, 2.5.A',
+    desc: `Question 3: Business Concept Application (3 points; about 12–13 minutes). A scenario describes a fictional business that is gathering evidence to inform strategic planning, usually with one or two figures (charts or tables). It assesses students' ability to interpret business data and explain how the business could achieve its goals. Skill category 1. Typical parts: (A) describe a concept, method, or factor shown in the scenario; (B) describe a finding revealed by the data; (C) explain how the business could use a finding to achieve a business goal.` },
+  q4: { name: 'Business Decision', num: 4, sample: 'frq_q4', time: 'about 40 minutes, including a 15-minute reading period', los: '4.3.B, 4.4.C, 4.4.D (skills-focused: other LOs match the scenario content)',
+    desc: `Question 4: Business Decision (8 points; about 40 minutes including a 15-minute reading period). A scenario describes a fictional business facing an opportunity or problem. The business must choose between two alternative courses of action, which the scenario defines in terms of their financial and nonfinancial implications. The question assesses students' ability to establish decision-making criteria, use them to compare the two courses of action, and make and support a recommendation using reasoning and evidence from the scenario. Skill category 3. It is skills-focused: its LOs and EKs are whatever content the scenario presents.
+Structure (follow it exactly, with the business's name filled in):
+(A) intro: "[Business] is a [description] that has a decision to make. Like all businesses, [Business] is affected by internal, market, and external factors that have an impact on its ability to achieve its goals."
+  A(i) Describe an internal, a market, or an external factor indicated in the scenario that affects [Business]. (1 point)
+  A(ii) Explain how the factor you selected in part A (i) creates an opportunity or a problem for [Business]. (1 point)
+(B) intro: "There are several financial and nonfinancial criteria that can be used to compare the [Option 1] and [Option 2]."
+  B(i) Using [one specific financial criterion from the figures, e.g. projected annual return on investment] as a criterion, describe a difference or similarity between the two courses of action. Include specific evidence related to each course of action in your response. (1 point)
+  B(ii) Using one additional financial criterion relevant to the decision, describe a difference or similarity between the two courses of action. Include specific evidence related to each course of action in your response. (1 point)
+  B(iii) Using one nonfinancial criterion relevant to the decision, describe a difference or similarity between the two courses of action. Include specific evidence related to each course of action in your response. (1 point)
+(C) Recommend a course of action for [Business]. In your response you should do the following: • Recommend one of the two courses of action in the scenario. • Explain why you recommend that course of action. • Support your recommendation using any three specific criteria, which may include the specific financial and nonfinancial criteria from part B or other specific financial and nonfinancial criteria. Include evidence from the scenario related to each criterion you use.
+  Part C is ONE response scored with two rows: "Recommendation" (1 point: recommends one of the two courses of action and explains why) and "Evidence" (2 points: 2 = three specific criteria with evidence from the scenario for each; 1 = two criteria with evidence; 0 = one or none).
+The scenario is 700–1,000 words in paragraphs under headings, each heading on its own line starting with "# ": "# Background" (history, the opportunity or problem, internal/market/external factors), one heading per course of action (e.g. "# Whittsville Proposal—New Facility in Whittsville"), and "# Financial Analysis" (refers to Figures 1 and 2; one-time costs, available cash, how the rest would be financed). Both options must be defensible: each should win on some criteria. Include nonfinancial trade-offs (employees, community, risk, timeline, supply chain, brand, ethics).
+Figures 1 and 2 are tables, one financial summary per course of action, with the same rows in both (e.g. one-time costs, projected annual revenue, cost of goods sold, gross profit, operating expenses, net profit before interest and taxes, ROI). Lead-in: "You have been retained as a consultant to help the business described in the scenario decide between two alternative courses of action."` }
 };
-const VERB_LINES = { identify: 4, calculate: 5, describe: 6, compare: 8, explain: 8, recommend: 8, pitch: 8 };
-function linesFor(prompt, verb) { const v = (str(verb) || str(prompt).replace(/^using[^,]*,\s*/i, '').split(/\s+/)[0] || '').toLowerCase().replace(/[^a-z]/g, ''); return VERB_LINES[v] || 6; }
+const VERB_LINES = { identify: 4, calculate: 5, describe: 6, compare: 8, explain: 8, recommend: 18, pitch: 8 };
+function linesFor(prompt, verb, type) {
+  const v = (str(verb) || str(prompt).replace(/^using[^,]*,\s*/i, '').split(/\s+/)[0] || '').toLowerCase().replace(/[^a-z]/g, '');
+  return type === 'q4' && v === 'describe' ? 7 : (VERB_LINES[v] || 6);
+}
+const LABEL_RE = /^\(?([A-H])\)?\s*(?:\(?\s*(i{1,3}|iv|v)\s*\)?)?\.?$/i;
+function normLabel(l, i) { const m = str(l).match(LABEL_RE); return m ? m[1].toUpperCase() + (m[2] ? `(${m[2].toLowerCase()})` : '') : LET[i]; }
+const letterOf = p => p.label[0];
+const subOf = p => (p.label.match(/\((\w+)\)/) || [])[1] || '';
+const partName = p => subOf(p) ? `Part ${letterOf(p)} (${subOf(p)})` : `Part ${letterOf(p)}`;
+const partPts = p => p.rows && p.rows.length ? p.rows.reduce((a, r) => a + r.points, 0) : (p.points || 1);
+const frqPoints = f => f.parts.reduce((a, p) => a + partPts(p), 0);
+const partsList = f => { const ls = [...new Set(f.parts.map(letterOf))]; return ls.length > 2 ? ls.slice(0, -1).join(', ') + ', and ' + ls[ls.length - 1] : ls.join(' and '); };
+const ptsTxt = n => `${n} point${n > 1 ? 's' : ''}`;
+function normGuide(g) { return { examples: arr(g.examples).map(str).filter(Boolean), nonexamples: arr(g.nonexamples).map(str).filter(Boolean), notes: str(g.notes) }; }
 function normFrq(f, fallbackTopic, type) {
   if (!f) return null;
-  const parts = arr(f.parts).map((p, i) => p && str(p.prompt) ? {
-    label: LET[i], prompt: str(p.prompt).replace(/^\(?[A-H]\)\s*/, ''), verb: str(p.verb),
-    points: Math.max(1, Math.min(4, parseInt(p.points) || 1)),
-    lines: Math.max(1, Math.min(20, parseInt(p.lines) || linesFor(p.prompt, p.verb))),
-    examples: arr(p.examples).map(str).filter(Boolean), nonexamples: arr(p.nonexamples).map(str).filter(Boolean), notes: str(p.notes),
-    calc: p.calc && p.calc.expression ? { expression: String(p.calc.expression) } : null
-  } : null).filter(Boolean);
+  const ty = FRQ_TYPES[f.type] ? f.type : (type || 'q3');
+  const parts = arr(f.parts).map((p, i) => {
+    if (!p || !str(p.prompt)) return null;
+    let rows = arr(p.rows).filter(r => r && (str(r.name) || arr(r.examples).length)).map(r => ({ name: str(r.name) || 'Point', points: Math.max(1, Math.min(4, parseInt(r.points) || 1)), ...normGuide(r) }));
+    const base = normGuide(p);
+    if (rows.length === 1) { Object.assign(base, { examples: rows[0].examples, nonexamples: rows[0].nonexamples, notes: rows[0].notes }); p.points = rows[0].points; rows = []; }
+    return {
+      label: normLabel(p.label, i), intro: str(p.intro), prompt: str(p.prompt).replace(/^\(?[A-H]\)\s*/, '').replace(/^\(?(i{1,3}|iv|v)[.)]\s*/i, ''), verb: str(p.verb),
+      points: Math.max(1, Math.min(4, parseInt(p.points) || 1)), rows: rows.length ? rows : null,
+      lines: Math.max(1, Math.min(30, parseInt(p.lines) || linesFor(p.prompt, p.verb, ty))),
+      ...base, calc: p.calc && p.calc.expression ? { expression: String(p.calc.expression) } : null
+    };
+  }).filter(Boolean);
   if (!parts.length) return null;
   const lo = [...new Set(arr(f.lo).map(codeOf).filter(c => S.lo[c]))];
   const ek = [...new Set(arr(f.ek).map(codeOf).filter(c => S.ek[c]))];
   for (const e of ek) if (!lo.includes(S.ek[e].lo)) lo.push(S.ek[e].lo);
   const topic = (lo[0] && S.lo[lo[0]].topic) || fallbackTopic || '';
+  const tables = (Array.isArray(f.tables) ? f.tables : [f.table]).map(normTable).filter(Boolean).slice(0, 2);
   return {
-    key: uid(), type: FRQ_TYPES[f.type] ? f.type : (type || 'q3'), title: str(f.title), text: str(f.text), table: normTable(f.table),
+    key: uid(), type: ty, title: str(f.title), text: str(f.text), tables,
     charts: arr(f.charts).map(BBCharts.norm).filter(Boolean).slice(0, 3), leadin: str(f.leadin), parts, lo, ek,
     skills: [...new Set(arr(f.skills).map(s => (str(s).match(/[1-5]\.[A-D]/) || [''])[0]).filter(Boolean))],
     topic, unit: topic ? topic.split('.')[0] : '', sel: true
   };
 }
-const frqPoints = f => f.parts.reduce((a, p) => a + (p.points || 1), 0);
-const partsList = f => f.parts.map(p => p.label).join(', ').replace(/, ([^,]*)$/, f.parts.length > 2 ? ', and $1' : ' and $1');
 function partCheck(p) {
   if (!p.calc) return null;
   let v; try { v = Math.abs(evalExpr(p.calc.expression)); } catch { return { s: 'warn', t: 'Couldn’t read the calculation' }; }
-  const ok = p.examples.some(ex => nums(ex).some(n => near(v, n) || near(v * 100, n)));
+  const ex = [...p.examples, ...(p.rows || []).flatMap(r => r.examples)];
+  const ok = ex.some(x => nums(x).some(n => near(v, n) || near(v * 100, n)));
   return ok ? { s: 'ok', t: `Math checked: ${fmtN(v)}` } : { s: 'bad', t: `Math gives ${fmtN(v)}, which isn’t in the scoring examples` };
 }
 function frqFromDb(id, d) {
-  let table = null, charts = [];
-  try { table = d.tableJson ? JSON.parse(d.tableJson) : null; } catch {}
+  let tables = [], charts = [];
+  try { const t = d.tableJson ? JSON.parse(d.tableJson) : null; tables = Array.isArray(t) ? t : t ? [t] : []; } catch {}
   try { charts = d.chartsJson ? JSON.parse(d.chartsJson) : []; } catch {}
-  return { ...d, id, key: id, table, charts, parts: arr(d.parts).map(p => ({ ...p, examples: arr(p.examples), nonexamples: arr(p.nonexamples) })), lo: arr(d.lo), ek: arr(d.ek), skills: arr(d.skills) };
+  let parts = arr(d.parts);
+  if (d.partsJson) try { parts = JSON.parse(d.partsJson); } catch {}
+  return { ...d, id, key: id, tables, charts, parts: parts.map(p => ({ ...p, intro: p.intro || '', rows: p.rows || null, examples: arr(p.examples), nonexamples: arr(p.nonexamples) })), lo: arr(d.lo), ek: arr(d.ek), skills: arr(d.skills) };
 }
 function frqToDb(f) {
-  return { type: f.type, title: f.title || '', text: f.text || '', tableJson: f.table ? JSON.stringify(f.table) : '', chartsJson: (f.charts || []).length ? JSON.stringify(f.charts) : '', leadin: f.leadin || '',
-    parts: f.parts.map(p => ({ label: p.label, prompt: p.prompt, verb: p.verb || '', points: p.points || 1, lines: p.lines || 6, examples: p.examples || [], nonexamples: p.nonexamples || [], notes: p.notes || '', calc: p.calc || null })),
-    lo: f.lo || [], ek: f.ek || [], skills: f.skills || [], topic: f.topic || '', unit: f.unit || '' };
+  const parts = f.parts.map(p => ({ label: p.label, intro: p.intro || '', prompt: p.prompt, verb: p.verb || '', points: p.points || 1, lines: p.lines || 6, examples: p.examples || [], nonexamples: p.nonexamples || [], notes: p.notes || '', calc: p.calc || null, rows: p.rows || null }));
+  // Rows are arrays inside an array, which the database can't hold, so parts are stored as text.
+  return { type: f.type, title: f.title || '', text: f.text || '', tableJson: (f.tables || []).length ? JSON.stringify(f.tables) : '', chartsJson: (f.charts || []).length ? JSON.stringify(f.charts) : '', leadin: f.leadin || '',
+    parts: [], partsJson: JSON.stringify(parts), lo: f.lo || [], ek: f.ek || [], skills: f.skills || [], topic: f.topic || '', unit: f.unit || '' };
 }
-const plainFrq = f => ({ type: f.type, title: f.title, text: f.text, table: f.table, charts: f.charts, leadin: f.leadin, parts: f.parts.map(p => ({ label: p.label, verb: p.verb, prompt: p.prompt, points: p.points, examples: p.examples, nonexamples: p.nonexamples, notes: p.notes, calc: p.calc })), lo: f.lo, ek: f.ek, skills: f.skills });
+const plainFrq = f => ({ type: f.type, title: f.title, text: f.text, tables: f.tables, charts: f.charts, leadin: f.leadin, parts: f.parts.map(p => ({ label: p.label, intro: p.intro || undefined, verb: p.verb, prompt: p.prompt, points: p.points, examples: p.examples, nonexamples: p.nonexamples, notes: p.notes, calc: p.calc, rows: p.rows || undefined })), lo: f.lo, ek: f.ek, skills: f.skills });
+const frqTopics = f => [...new Set([f.topic, ...(f.lo || []).map(l => S.lo[l] && S.lo[l].topic)].filter(Boolean))];
+const scenTextHTML = t => esc(t).replace(/^# (.+)\n?/gm, '<b class="sh">$1</b>');
+const frqFigsHTML = f => (f.tables || []).map(tableHTML).join('') + (f.charts || []).map(chartHTML).join('');
 
 function frqChips(f, ctx) {
   const c = [];
@@ -1199,36 +1259,62 @@ function frqChips(f, ctx) {
   }
   return `<div class="chips" style="padding:0">${c.join('')}</div>`;
 }
+function guideHTML(g) {
+  return `${g.examples.length ? `<div class="small muted">Examples that earn ${g.points > 1 ? `${g.points} points` : 'this point'} include the following:</div><ul class="ok">${g.examples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${g.nonexamples.length ? `<div class="small muted">Examples that do not earn ${g.points > 1 ? 'full credit' : 'this point'}:</div><ul class="no">${g.nonexamples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${g.notes ? `<div class="small"><b>Scoring notes:</b> ${esc(g.notes)}</div>` : ''}`;
+}
+function partsHTML(f) {
+  let last = '';
+  return f.parts.map(p => {
+    const m = partCheck(p), L = letterOf(p), sub = subOf(p);
+    const head = sub && L !== last ? `<div class="qhead"><span class="qnum">(${L})</span><div class="stem">${esc(p.intro || '')}</div></div>` : '';
+    last = L;
+    return `${head}<div class="fpart${sub ? ' sub' : ''}"><div class="qhead"><span class="qnum">${sub ? sub + '.' : `(${L})`}</span><div class="stem">${esc(p.prompt)}</div></div><div class="chips"><span class="chip grey">${ptsTxt(partPts(p))} · ${p.lines} answer lines</span>${m ? `<span class="chip ${m.s}">${esc(m.t)}</span>` : ''}</div></div>`;
+  }).join('');
+}
 function frqHTML(f, ctx, num, pos) {
   const k = f.key, T = FRQ_TYPES[f.type] || FRQ_TYPES.q3;
   if (S.editing === 'f:' + k) return `<article class="group">${frqEditorHTML(f, k)}</article>`;
   const sel = ctx === 'bank' ? S.fsel.has(f.id) : !!f.sel;
   const pts = frqPoints(f);
   return `<article class="group"><div class="scen">
-    <div class="qhead">${ctx !== 'asm' ? `<input type="checkbox" data-act="fsel" data-k="${esc(k)}" ${sel ? 'checked' : ''} aria-label="Select this free-response question">` : ''}<h3 style="flex:1">Question ${num || T.num}: ${esc(T.name)} <span class="muted small" style="font-family:var(--sans);font-weight:400">${pts} point${pts > 1 ? 's' : ''}${f.title ? ' · ' + esc(f.title) : ''}</span></h3>
+    <div class="qhead">${ctx !== 'asm' ? `<input type="checkbox" data-act="fsel" data-k="${esc(k)}" ${sel ? 'checked' : ''} aria-label="Select this free-response question">` : ''}<h3 style="flex:1">Question ${num || T.num}: ${esc(T.name)} <span class="muted small" style="font-family:var(--sans);font-weight:400">${ptsTxt(pts)}${f.title ? ' · ' + esc(f.title) : ''}</span></h3>
     ${ctx === 'asm' ? `<button type="button" class="link fit" data-fmv="${esc(f.id)}:-1" ${pos && pos.first ? 'disabled' : ''}>Move up</button><button type="button" class="link fit" data-fmv="${esc(f.id)}:1" ${pos && pos.last ? 'disabled' : ''}>Move down</button><button type="button" class="link danger fit" data-frm="${esc(f.id)}">Remove</button>` : ''}</div>
-    ${f.text ? `<div class="txt">${esc(f.text)}</div>` : ''}${figsHTML(f)}</div>
-    <div class="q">${f.leadin ? `<div class="stem">${esc(f.leadin)}</div>` : ''}
+    ${f.leadin && f.type === 'q4' ? `<div class="stem"><i>${esc(f.leadin)}</i></div>` : ''}
+    ${f.text ? `<div class="txt">${scenTextHTML(f.text)}</div>` : ''}${frqFigsHTML(f)}</div>
+    <div class="q">${f.leadin && f.type !== 'q4' ? `<div class="stem">${esc(f.leadin)}</div>` : ''}
       <div><b>Respond to parts ${esc(partsList(f))}.</b></div>
-      ${f.parts.map(p => { const m = partCheck(p); return `<div class="fpart"><div class="qhead"><span class="qnum">(${esc(p.label)})</span><div class="stem">${esc(p.prompt)}</div></div><div class="chips"><span class="chip grey">${p.points} point${p.points > 1 ? 's' : ''} · ${p.lines} answer lines</span>${m ? `<span class="chip ${m.s}">${esc(m.t)}</span>` : ''}</div></div>`; }).join('')}
-      <details class="guide"><summary>Scoring guidelines</summary>${f.parts.map(p => `<div class="gpart"><div><b>(${esc(p.label)}) ${esc(p.prompt)}</b> <span class="muted small">${p.points} point${p.points > 1 ? 's' : ''}</span></div>
-        ${p.examples.length ? `<div class="small muted">Examples that earn this point include the following:</div><ul class="ok">${p.examples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${p.nonexamples.length ? `<div class="small muted">Examples that do not earn this point:</div><ul class="no">${p.nonexamples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${p.notes ? `<div class="small"><b>Scoring notes:</b> ${esc(p.notes)}</div>` : ''}</div>`).join('')}</details>
+      ${partsHTML(f)}
+      <details class="guide"><summary>Scoring guidelines</summary>${f.parts.map(p => `<div class="gpart"><div><b>${esc(partName(p))}:</b> ${esc(p.prompt)} <span class="muted small">${ptsTxt(partPts(p))}</span></div>
+        ${p.rows ? p.rows.map(r => `<div style="padding-left:12px;display:grid;gap:4px"><div><b>${esc(r.name)}</b> <span class="muted small">${ptsTxt(r.points)}</span></div>${guideHTML(r)}</div>`).join('') : guideHTML({ ...p, points: 1 })}</div>`).join('')}</details>
       ${frqChips(f, ctx)}
       ${ctx !== 'asm' ? `<div class="acts" style="padding:0"><button type="button" class="link" data-act="fedit" data-k="${esc(k)}">Edit</button>${ctx === 'draft' ? `<button type="button" class="link" data-act="frev" data-k="${esc(k)}">Ask Claude to revise</button>` : ''}<button type="button" class="link danger" data-act="fdel" data-k="${esc(k)}">${ctx === 'bank' ? 'Delete' : 'Discard'}</button></div>` : ''}
-      ${S.revising === 'f:' + k ? `<form class="edit" data-act="frevform" data-k="${esc(k)}"><label>What should change?<textarea id="r_txt" placeholder="e.g. Make part (A) require a calculation. Add a pie chart of market share. Add more examples for part (C)."></textarea></label><div class="row"><button class="pri fit" type="submit">Revise</button><button class="fit" type="button" data-act="fcancel">Cancel</button></div></form>` : ''}
+      ${S.revising === 'f:' + k ? `<form class="edit" data-act="frevform" data-k="${esc(k)}"><label>What should change?<textarea id="r_txt" placeholder="e.g. Make part (A) require a calculation. Make the second option more profitable. Add more examples for part (C)."></textarea></label><div class="row"><button class="pri fit" type="submit">Revise</button><button class="fit" type="button" data-act="fcancel">Cancel</button></div></form>` : ''}
     </div></article>`;
 }
+const linesOf = a => (a || []).join('\n');
+function guideFields(id, g) {
+  return `<label>Examples that earn credit <span class="muted">(one per line)</span><textarea id="${id}_ex">${esc(linesOf(g.examples))}</textarea></label>
+      <label>Examples that don’t <span class="muted">(one per line)</span><textarea id="${id}_nx">${esc(linesOf(g.nonexamples))}</textarea></label>
+      <label>Scoring notes<textarea id="${id}_nt" style="min-height:60px">${esc(g.notes)}</textarea></label>`;
+}
+function tableFields(t, i) {
+  const tsv = t ? [t.columns.join(' | '), ...t.rows.map(r => r.join(' | '))].join('\n') : '';
+  return `<details class="cbox" ${t ? 'open' : ''}><summary>${t ? 'Second table: ' + esc(t.title || '') : 'Add a second table'}</summary>
+    <label>Table title<input id="s_ttitle${i}" value="${esc(t ? t.title : '')}"></label>
+    <label>Table <span class="muted">(first line = column headings; separate cells with | )</span><textarea id="s_table${i}">${esc(tsv)}</textarea></label></details>`;
+}
 function frqEditorHTML(f, k) {
-  return `<div class="edit" data-k="${esc(k)}">${scenFieldsHTML(f)}
+  return `<div class="edit" data-k="${esc(k)}">${scenFieldsHTML({ ...f, table: f.tables[0] })}${tableFields(f.tables[1], 2)}
+    <p class="small muted" style="margin:0">In the scenario, a line starting with “# ” is printed as a heading.</p>
     <label>Lead-in <span class="muted">(e.g. "Audrey has come to you, a financial advisor, for guidance.")</span><textarea id="f_lead" style="min-height:60px">${esc(f.leadin)}</textarea></label>
-    ${f.parts.map((p, i) => `<details class="cbox" open><summary>Part (${esc(p.label)})</summary>
+    ${f.parts.map((p, i) => `<details class="cbox" open><summary>${esc(partName(p))}</summary>
+      <div class="row"><label>Label <span class="muted">(A, or A(i) for a sub-part)</span><input id="f_lb${i}" value="${esc(p.label)}"></label><label>Answer lines<input id="f_ln${i}" type="number" min="1" max="30" value="${p.lines}"></label>${p.rows ? '' : `<label>Points<input id="f_pts${i}" type="number" min="1" max="4" value="${p.points}"></label>`}</div>
+      ${subOf(p) ? `<label>Introduction for part ${letterOf(p)} <span class="muted">(printed once, before its first sub-part)</span><textarea id="f_in${i}" style="min-height:50px">${esc(p.intro || '')}</textarea></label>` : ''}
       <label>Prompt<textarea id="f_p${i}" style="min-height:60px">${esc(p.prompt)}</textarea></label>
-      <div class="row"><label>Points<input id="f_pts${i}" type="number" min="1" max="4" value="${p.points}"></label><label>Answer lines<input id="f_ln${i}" type="number" min="1" max="20" value="${p.lines}"></label><label>Calculation check<input id="f_calc${i}" value="${esc(p.calc ? p.calc.expression : '')}" placeholder="optional, e.g. 87500-39300"></label></div>
-      <label>Examples that earn the point <span class="muted">(one per line)</span><textarea id="f_ex${i}">${esc(p.examples.join('\n'))}</textarea></label>
-      <label>Examples that don’t earn it <span class="muted">(one per line)</span><textarea id="f_nx${i}">${esc(p.nonexamples.join('\n'))}</textarea></label>
-      <label>Scoring notes<textarea id="f_nt${i}" style="min-height:60px">${esc(p.notes)}</textarea></label>
+      <label>Calculation check<input id="f_calc${i}" value="${esc(p.calc ? p.calc.expression : '')}" placeholder="optional, e.g. 87500-39300"></label>
+      ${p.rows ? p.rows.map((r, j) => `<div class="cbox" style="display:grid;gap:8px"><div class="row"><label>Scoring row<input id="f_r${i}_${j}_nm" value="${esc(r.name)}"></label><label>Points<input id="f_r${i}_${j}_pts" type="number" min="1" max="4" value="${r.points}"></label></div>${guideFields(`f_r${i}_${j}`, r)}</div>`).join('') : guideFields('f_g' + i, p)}
       <p class="small muted" style="margin:0">Clear the prompt to remove this part.</p></details>`).join('')}
     <div class="row"><label>Learning objectives<input id="e_lo" value="${esc((f.lo || []).join(', '))}"></label><label>Essential knowledge<input id="e_ek" value="${esc((f.ek || []).join(', '))}"></label><label>Skills<input id="f_sk" value="${esc((f.skills || []).join(', '))}"></label></div>
     <div class="row"><button type="button" class="pri fit" data-act="fsave" data-k="${esc(k)}">Save changes</button><button type="button" class="fit" data-act="fcancel">Cancel</button></div>
@@ -1237,60 +1323,86 @@ function frqEditorHTML(f, k) {
 function readFrqEditor(f) {
   const sc = readSetEditor();
   const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
-  const parts = f.parts.map((p, i) => ({ ...p, prompt: str($('f_p' + i).value), points: Math.max(1, Math.min(4, +$('f_pts' + i).value || 1)), lines: Math.max(1, Math.min(20, +$('f_ln' + i).value || 6)),
-    calc: str($('f_calc' + i).value) ? { expression: str($('f_calc' + i).value) } : null, examples: lines($('f_ex' + i).value), nonexamples: lines($('f_nx' + i).value), notes: str($('f_nt' + i).value) }))
-    .filter(p => p.prompt).map((p, i) => ({ ...p, label: LET[i] }));
+  const guide = id => ({ examples: lines($(id + '_ex').value), nonexamples: lines($(id + '_nx').value), notes: str($(id + '_nt').value) });
+  const t2 = $('s_table2').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split('|').map(c => c.trim()));
+  const table2 = t2.length > 1 ? { title: str($('s_ttitle2').value), columns: t2[0], rows: t2.slice(1) } : null;
+  const parts = f.parts.map((p, i) => ({ ...p, label: normLabel($('f_lb' + i).value, i), intro: $('f_in' + i) ? str($('f_in' + i).value) : p.intro, prompt: str($('f_p' + i).value),
+    points: p.rows ? p.points : Math.max(1, Math.min(4, +$('f_pts' + i).value || 1)), lines: Math.max(1, Math.min(30, +$('f_ln' + i).value || 6)),
+    calc: str($('f_calc' + i).value) ? { expression: str($('f_calc' + i).value) } : null,
+    ...(p.rows ? { rows: p.rows.map((r, j) => ({ name: str($(`f_r${i}_${j}_nm`).value) || r.name, points: Math.max(1, Math.min(4, +$(`f_r${i}_${j}_pts`).value || 1)), ...guide(`f_r${i}_${j}`) })) } : guide('f_g' + i)) }))
+    .filter(p => p.prompt);
   const codes = v => v.split(/[,\s]+/).map(codeOf).filter(Boolean);
   const lo = codes($('e_lo').value).filter(c => S.lo[c]), ek = codes($('e_ek').value).filter(c => S.ek[c]);
   const topic = (lo[0] && S.lo[lo[0]].topic) || f.topic;
-  return { ...f, ...sc, leadin: str($('f_lead').value), parts: parts.length ? parts : f.parts, lo, ek,
+  return { ...f, title: sc.title, text: sc.text, tables: [sc.table, table2].filter(Boolean), charts: sc.charts, leadin: str($('f_lead').value), parts: parts.length ? parts : f.parts, lo, ek,
     skills: ($('f_sk').value.match(/[1-5]\.[A-D]/g) || []), topic, unit: topic ? topic.split('.')[0] : f.unit };
 }
 
-const FRQ_SHAPE = `{"frqs":[{"type":"q2","title":"short title","text":"scenario","table":{"title":"...","columns":["..."],"rows":[["..."]]} or null,"charts":[CHART] or [],"leadin":"Audrey has come to you, a financial advisor, for guidance regarding her financial situation.","parts":[{"label":"A","verb":"Identify","prompt":"Using data from the scenario, identify ...","points":1,"examples":["..."],"nonexamples":["... — why it does not earn the point"],"notes":"...","calc":{"expression":"87500-39300"} or null}],"lo":["3.1.A"],"ek":["3.1.A.2"],"skills":["1.B","3.A"]}]}`.replace('[CHART]', CHART_EX);
-const FRQ_RULES = `RULES
-- Each FRQ has exactly three parts, (A), (B), (C), each worth 1 point, using the CED task verbs. Parts must be answerable from the scenario plus course content, and build from (A) to (C).
-- Scoring guidelines follow the official sample: for each part, "examples" are 3–5 different responses that earn the point, written the way real students would (some brief, some fuller); "nonexamples" are 2–3 plausible responses that do NOT earn the point, each ending with " — " and the reason; "notes" says what a response must include (for example, that it must use data from the scenario).
-- If a part needs arithmetic, set its "calc" to {"expression": "..."} using only numbers, + - * / ^ and parentheses, evaluating to the correct number, and include that number in at least one example. Otherwise "calc": null. Check every number twice.
-- Use fictional people and businesses, realistic U.S. numbers, and the CED's vocabulary. Tag "lo" and "ek" with the CED codes the FRQ assesses (prefer the ones listed above) and "skills" with skill codes.
-${RULES.split('\n').filter(l => l.includes('"table"') || l.includes('"charts"')).join('\n').replace(/A set's/g, "An FRQ's")}`;
+const GUIDE_EX = `"examples":["..."],"nonexamples":["... — why it does not earn the point"],"notes":"..."`;
+function frqShape(type) {
+  const part = type === 'q4'
+    ? `{"label":"A(i)","intro":"[Business] is a ... that has a decision to make. Like all businesses, ...","verb":"Describe","prompt":"Describe an internal, a market, or an external factor ...","points":1,${GUIDE_EX},"calc":null},{"label":"A(ii)","intro":"","verb":"Explain",...},{"label":"B(i)","intro":"There are several financial and nonfinancial criteria ...",...},{"label":"B(ii)",...},{"label":"B(iii)",...},{"label":"C","verb":"Recommend","prompt":"Recommend a course of action for [Business].\\nIn your response you should do the following:\\n• Recommend ...\\n• Explain ...\\n• Support ...","rows":[{"name":"Recommendation","points":1,${GUIDE_EX}},{"name":"Evidence","points":2,${GUIDE_EX}}],"calc":null}`
+    : `{"label":"A","verb":"Identify","prompt":"Using data from the scenario, identify ...","points":1,${GUIDE_EX},"calc":{"expression":"87500-39300"} or null}`;
+  return `{"frqs":[{"type":"${type}","title":"short title","text":"scenario${type === 'q4' ? ' with \\"# Heading\\" lines' : ''}","tables":[{"title":"${type === 'q4' ? 'FIGURE 1. ...' : '...'}","columns":["..."],"rows":[["..."]]}] or [],"charts":[CHART] or [],"leadin":"${type === 'q4' ? 'You have been retained as a consultant to help the business described in the scenario decide between two alternative courses of action.' : 'Audrey has come to you, a financial advisor, for guidance regarding her financial situation.'}","parts":[${part}],"lo":["..."],"ek":[],"skills":["..."]}]}`.replace('[CHART]', CHART_EX);
+}
+function frqRules(type) {
+  return `RULES
+- ${type === 'q4' ? 'Follow the Question 4 structure above exactly: parts A(i), A(ii), B(i), B(ii), B(iii), and C, 8 points in all. Put each letter’s introduction in "intro" on its first sub-part. Part C has "rows" instead of its own examples.' : 'Each FRQ has exactly three parts, "label" A, B, and C, each worth 1 point, using the CED task verbs. Parts build from (A) to (C).'} Every part must be answerable from the scenario plus course content.
+- Scoring guidelines follow the official sample: for each part (or each row of part C), "examples" are 3–5 different responses that earn the credit, written the way real students would (some brief, some fuller); "nonexamples" are 2–3 plausible responses that do NOT earn it, each ending with " — " and the reason; "notes" says what a response must include (for example, that it must use evidence from the scenario${type === 'q4' ? ' for each course of action' : ''}).
+- If a part needs arithmetic, set its "calc" to {"expression": "..."} using only numbers, + - * / ^ and parentheses, evaluating to the correct number, and include that number in at least one example. Otherwise "calc": null. Check every number twice${type === 'q4' ? ', and make sure the figures’ totals, profits, and ROIs are consistent' : ''}.
+- Use fictional people and businesses, realistic U.S. numbers, and the CED's vocabulary. Tag "lo" with the CED learning objective codes the FRQ actually assesses (usually 2–6, from the list given; it may span units), "ek" only with essential knowledge codes listed in full above (otherwise []), and "skills" with skill codes.
+- "tables": 0–2 tables, each {"title","columns","rows"} with all cells as strings; for money use "$1,250". "charts": follow the chart format; use [] when no chart is needed.`;
+}
+function frqScope() {
+  const units = [...$('wFUnits').querySelectorAll('input:checked')].map(i => i.value);
+  return { units, focus: $('wFTopic').value };
+}
+function scopeText(units, focus) {
+  const us = S.fw.units.filter(u => units.includes(u.id));
+  const lo = us.map(u => `${unitLabel(u)}\n` + u.topics.map(t => `  Topic ${t.id} ${t.name}: ` + t.los.map(l => `${l.code} ${l.text}`).join(' | ')).join('\n')).join('\n');
+  const ft = S.topic[focus];
+  return `COURSE CONTENT STUDENTS HAVE LEARNED (${us.length === S.fw.units.length ? 'all units' : 'Units ' + units.join(', ')}). Draw on any of it; like the real exam, an FRQ may combine several units. Don't assess content from other units.
+${lo}
+${ft ? `\nFOCUS TOPIC (this FRQ must assess it): ${ft.id} ${ft.name}\n` + ft.los.map(l => `${l.code} ${l.text}\n` + l.eks.map(e => `  ${e.code} ${e.text}`).join('\n')).join('\n') : ''}`;
+}
 function frqPrompt() {
-  const t = S.topic[$('wTopic').value], type = $('wType').value, T = FRQ_TYPES[type];
-  const los = [...$('wLos').querySelectorAll('input:checked')].map(i => i.value);
-  const n = +$('wFCount').value, data = $('wData').value, extra = str($('wExtra').value);
-  const dataTxt = { table: ' and a data table', chart: ' and one or two charts (bar, line, or pie; whatever fits the data)', both: ' and a chart plus a data table', text: ' (text only; put any numbers in the text)' }[data] || ' and the data it needs as a table or chart';
-  const existing = Object.values(S.frq).filter(f => !f.deleted && f.topic === t.id).slice(0, 20).map(f => '- ' + (f.title || '') + ': ' + str(f.text).slice(0, 120)).join('\n');
+  const type = $('wType').value, T = FRQ_TYPES[type], { units, focus } = frqScope();
+  const n = type === 'q4' ? 1 : +$('wFCount').value, data = $('wData').value, extra = str($('wExtra').value);
+  const dataTxt = type === 'q4'
+    ? ' and Figures 1 and 2 (one financial summary table per course of action, in "tables")' + (data === 'chart' || data === 'both' ? ', plus one chart that helps compare the options' : '')
+    : { table: ' and a data table', chart: ' and one or two charts (bar, line, or pie; whatever fits the data)', both: ' and a chart plus a data table', text: ' (text only; put any numbers in the text)' }[data] || ' and the data it needs as a table or chart';
+  const existing = Object.values(S.frq).filter(f => !f.deleted && f.type === type).slice(-20).map(f => '- ' + (f.title || '') + ': ' + str(f.text).replace(/^# .*$/gm, '').trim().slice(0, 120)).join('\n');
   return `You write free-response questions (FRQs) for teachers of AP Business with Personal Finance (College Board).
 
 FRQ TYPE: ${T.desc}
+On the official exam this type was aligned to: ${T.los}.
 
-COURSE CONTENT TO ASSESS: Unit ${t.unit}, Topic ${t.id} ${t.name}
-${los.map(c => { const l = S.lo[c]; return `${l.code} ${l.text}\n` + l.eks.map(e => `  ${e.code} ${e.text}`).join('\n'); }).join('\n')}
-(You may also draw on closely related CED content when this FRQ type needs it.)
+${scopeText(units, focus)}
 
 SKILLS: ${S.fw.skills.map(s => s[0] + ' ' + s[1]).join(' | ')}
 
 ${S.fw.frq_verbs}
 
-OFFICIAL SAMPLE OF THIS TYPE WITH ITS SCORING GUIDELINES (its figure was an image and is missing here):
+OFFICIAL SAMPLE OF THIS TYPE WITH ITS SCORING GUIDELINES (its figures were images and are missing here):
 ${S.fw[T.sample]}
 
-TASK: Write ${n} NEW FRQ${n > 1 ? 's' : ''} of this type ("type": "${type}"). Each has a scenario of 150–280 words${dataTxt}, a one-sentence lead-in, and parts (A), (B), (C). Difficulty: ${$('wDiff').value}.
+TASK: Write ${n} NEW FRQ${n > 1 ? 's' : ''} of this type ("type": "${type}"). ${type === 'q4' ? 'The scenario is 700–1,000 words with "# " headings' : 'Each has a scenario of 150–280 words'}${dataTxt}, a one-sentence lead-in, and the parts. Difficulty: ${$('wDiff').value}.
 ${extra ? 'TEACHER REQUEST: ' + extra : ''}
 ${existing ? 'Don’t repeat these FRQs already in the bank:\n' + existing : ''}
 
-${FRQ_RULES}
+${frqRules(type)}
 
 Reply with only JSON in this shape:
-${FRQ_SHAPE}`;
+${frqShape(type)}`;
 }
 async function writeFrqGo() {
-  const topic = $('wTopic').value, type = $('wType').value;
-  const busy = thinking($('wOut'), 'Claude is writing your free-response question');
+  const type = $('wType').value, { units, focus } = frqScope();
+  if (!units.length) return status('wStatus', 'Check at least one unit.', true);
+  const busy = thinking($('wOut'), type === 'q4' ? 'Claude is writing your business decision case (this one takes a few minutes)' : 'Claude is writing your free-response question');
   $('wGo').disabled = true; status('wStatus', '');
   try {
-    const r = await ask(frqPrompt(), { signal: busy.signal, tier: $('wDeep').checked ? 'complex' : undefined });
-    const items = arr(r && r.frqs).map(f => normFrq(f, topic, type)).filter(Boolean);
+    const r = await ask(frqPrompt(), { signal: busy.signal, tier: $('wDeep').checked || type === 'q4' ? 'complex' : undefined });
+    const items = arr(r && r.frqs).map(f => normFrq(f, focus || (S.fw.units.find(u => u.id === units[0]) || {}).topics?.[0]?.id, type)).filter(Boolean);
     if (!items.length) throw { code: 'invalid_json' };
     S.fdrafts = [...items, ...S.fdrafts]; persistDrafts();
     status('wStatus', `Drafted ${items.length} free-response question${items.length > 1 ? 's' : ''}. Open “Scoring guidelines” to check the examples.`);
@@ -1300,7 +1412,7 @@ async function writeFrqGo() {
 function renderFDrafts() {
   const out = $('wOut'); const busy = out.querySelector('.thinking');
   out.innerHTML = S.fdrafts.length ? S.fdrafts.map(f => frqHTML(f, 'draft')).join('')
-    : `<div class="empty"><h3>No free-response drafts yet</h3><p>Choose an FRQ type and a topic, then select <b>Write free-response question</b>. Each one comes with scoring guidelines in the College Board format.</p></div>`;
+    : `<div class="empty"><h3>No free-response drafts yet</h3><p>Choose an FRQ type and the units your students have learned, then select <b>Write free-response question</b>. Each one comes with scoring guidelines in the College Board format.</p></div>`;
   if (busy) out.prepend(busy);
   const sel = S.fdrafts.filter(f => f.sel).length;
   $('wInfo').textContent = S.fdrafts.length ? `${S.fdrafts.length} FRQ draft${S.fdrafts.length > 1 ? 's' : ''} · ${sel} selected` : 'Drafts appear here.';
@@ -1309,25 +1421,25 @@ function renderFDrafts() {
 }
 async function reviseFrqs(request, onlyKey) {
   const list = onlyKey ? S.fdrafts.filter(f => f.key === onlyKey) : S.fdrafts;
-  const topics = [...new Set(list.map(f => f.topic))].filter(t => S.topic[t]);
+  const types = [...new Set(list.map(f => f.type))];
   const prompt = `You revise AP Business with Personal Finance free-response questions (FRQs) for a teacher. Current FRQ${list.length > 1 ? 's, in order' : ''}:
 ${JSON.stringify({ frqs: list.map(plainFrq) })}
 
-FRQ TYPES: ${list.map(f => f.type).filter((v, i, a) => a.indexOf(v) === i).map(t => FRQ_TYPES[t].desc).join('\n')}
-LEARNING OBJECTIVES AVAILABLE:
-${topics.flatMap(t => S.topic[t].los).map(l => `${l.code} ${l.text}\n` + l.eks.map(e => `  ${e.code} ${e.text}`).join('\n')).join('\n')}
+FRQ TYPES: ${types.map(t => FRQ_TYPES[t].desc).join('\n')}
+
+${scopeText(S.fw.units.map(u => u.id), '')}
 
 TEACHER'S REQUEST: ${request}
 Apply the request and return ${list.length > 1 ? 'ALL the FRQs (changed and unchanged) in the same order' : 'the whole revised FRQ'}.
 
-${FRQ_RULES}
+${frqRules(types.length === 1 ? types[0] : 'q3')}
 
 Reply with only JSON in this shape:
-${FRQ_SHAPE}`;
+${frqShape(types[0])}`;
   S.revising = null; renderDrafts();
   const busy = thinking($('wOut'), 'Claude is revising');
   try {
-    const r = await ask(prompt, { signal: busy.signal });
+    const r = await ask(prompt, { signal: busy.signal, tier: types.includes('q4') ? 'complex' : undefined });
     const items = arr(r && r.frqs).map((f, i) => normFrq(f, list[i] ? list[i].topic : '', list[i] ? list[i].type : 'q3')).filter(Boolean);
     if (!items.length) throw { code: 'invalid_json' };
     if (onlyKey) { const i = S.fdrafts.findIndex(f => f.key === onlyKey); items[0].key = onlyKey; S.fdrafts[i] = items[0]; }
@@ -1370,11 +1482,11 @@ function frqClicks(ctx) {
 }
 function renderBankF() {
   computeUsed();
-  const term = str($('bSearch').value).toLowerCase(), unit = $('bUnit').value, topic = $('bTopic').value, use = $('bUse').value, by = $('bBy').value;
+  const term = str($('bSearch').value).toLowerCase(), unit = $('bUnit').value, topic = $('bTopic').value, use = $('bUse').value, by = $('bBy').value, ty = $('bFType').value;
   const all = Object.entries(S.frq).filter(([, f]) => !f.deleted).map(([id, f]) => frqFromDb(id, f));
-  const list = all.filter(f => (!unit || f.unit === unit) && (!topic || f.topic === topic) && (!by || f.by === by)
+  const list = all.filter(f => (!ty || f.type === ty) && (!unit || frqTopics(f).some(t => t.split('.')[0] === unit)) && (!topic || frqTopics(f).includes(topic)) && (!by || f.by === by)
     && (!use || (use === 'used') === !!(S.frqUsedBy[f.id] || []).length)
-    && (!term || [f.title, f.text, f.leadin, ...f.parts.flatMap(p => [p.prompt, ...p.examples]), ...f.lo, ...f.ek].join(' ').toLowerCase().includes(term)))
+    && (!term || [f.title, f.text, f.leadin, ...f.parts.flatMap(p => [p.prompt, ...p.examples, ...(p.rows || []).flatMap(r => r.examples)]), ...f.lo, ...f.ek].join(' ').toLowerCase().includes(term)))
     .sort((a, b) => (b.at || 0) - (a.at || 0));
   $('bOut').innerHTML = !S.ready.frq && S.db ? '<div class="thinking"><span class="dots"></span>Loading the shared bank…</div>'
     : list.length ? list.map(f => frqHTML(f, 'bank')).join('')
@@ -1387,6 +1499,7 @@ function renderBankF() {
 function bMode(m) {
   S.bMode = m; store.set('bmode', m); S.editing = null;
   $('bModeM').setAttribute('aria-pressed', m !== 'frq'); $('bModeF').setAttribute('aria-pressed', m === 'frq');
+  $('bFTypeL').classList.toggle('hide', m !== 'frq');
   renderBank();
 }
 function wMode(m) {
@@ -1396,8 +1509,24 @@ function wMode(m) {
   document.querySelectorAll('#wForm .frq').forEach(e => e.classList.toggle('hide', m !== 'frq'));
   $('wGo').textContent = m === 'frq' ? 'Write free-response question' : 'Write questions';
   $('wMoreTxt').placeholder = m === 'frq' ? 'e.g. Make part (C) harder. Use a pie chart instead of the table. Add a nonexample for part (B).' : 'e.g. Make choice D in question 2 more plausible. Replace question 3 with one about penetration pricing.';
-  renderDrafts();
+  wTypeHint(); renderDrafts();
 }
+function wTypeHint() {
+  const ty = $('wType').value;
+  $('wFCount').closest('label').classList.toggle('hide', S.wMode !== 'frq' || ty === 'q4');
+  $('wTypeHint').textContent = { q2: 'Three 1-point parts about an individual’s or household’s finances, with data. About 12–13 minutes.', q3: 'Three 1-point parts about a business using data to plan. About 12–13 minutes.', q4: 'An 8-point case: compare two courses of action and recommend one. About 40 minutes with a 15-minute reading period. Mostly uses Unit 4 decision-making skills, so it fits best late in the year. Takes Claude a few minutes.' }[ty];
+}
+function wScope() {
+  const f = store.get('fscope', null);
+  $('wFUnits').innerHTML = S.fw.units.map(u => `<label class="chk"><input type="checkbox" value="${u.id}" ${!f || f.units.includes(u.id) ? 'checked' : ''}><span>${esc(unitLabel(u))}</span></label>`).join('');
+  wFocus(f && f.focus);
+}
+function wFocus(keep) {
+  const units = [...$('wFUnits').querySelectorAll('input:checked')].map(i => i.value), cur = keep || $('wFTopic').value;
+  $('wFTopic').innerHTML = '<option value="">No focus: Claude chooses from these units</option>' + Object.values(S.topic).filter(t => units.includes(t.unit)).map(t => `<option value="${t.id}">${t.id} ${esc(t.name)}</option>`).join('');
+  if (cur && S.topic[cur] && units.includes(S.topic[cur].unit)) $('wFTopic').value = cur;
+}
+const saveScope = () => store.set('fscope', frqScope());
 function asmFrqs(a) { return arr(a.frqs).filter(id => S.frq[id] && !S.frq[id].deleted).map(id => frqFromDb(id, S.frq[id])); }
 
 /* ---------- COURSE ---------- */
@@ -1405,7 +1534,7 @@ function renderCourse() {
   const live = Object.values(S.q).filter(q => !q.deleted);
   const byT = {}, loHit = {}, frT = {};
   for (const q of live) { byT[q.topic] = (byT[q.topic] || 0) + 1; for (const l of q.lo || []) loHit[l] = 1; }
-  for (const f of Object.values(S.frq).filter(f => !f.deleted)) { frT[f.topic] = (frT[f.topic] || 0) + 1; for (const l of f.lo || []) loHit[l] = 1; }
+  for (const f of Object.values(S.frq).filter(f => !f.deleted)) { for (const t of frqTopics(f)) frT[t] = (frT[t] || 0) + 1; for (const l of f.lo || []) loHit[l] = 1; }
   const max = Math.max(5, ...Object.values(byT));
   $('cTitle').textContent = live.length ? `${live.length} question${live.length === 1 ? '' : 's'} across ${Object.keys(byT).filter(t => S.topic[t]).length} of ${Object.keys(S.topic).length} topics` : 'Bank coverage by topic';
   $('cOut').innerHTML = S.fw.units.map(u => `<div class="unit"><h3>${esc(unitLabel(u))} <small>AP exam weight: ${esc(S.fw.weights[u.id])}</small></h3>
@@ -1481,7 +1610,10 @@ async function init() {
   $('bOut').addEventListener('click', frqClicks('bank'));
   $('wModeM').onclick = () => wMode('mcq'); $('wModeF').onclick = () => wMode('frq');
   $('bModeM').onclick = () => bMode('mcq'); $('bModeF').onclick = () => bMode('frq');
-  $('wType').onchange = saveWForm; $('wFCount').onchange = saveWForm;
+  $('wType').onchange = () => { saveWForm(); wTypeHint(); }; $('wFCount').onchange = saveWForm;
+  wScope();
+  $('wFUnits').onchange = () => { wFocus(); saveScope(); }; $('wFTopic').onchange = saveScope;
+  $('bFType').onchange = renderBank; $('bFTypeL').classList.toggle('hide', S.bMode !== 'frq');
   $('wOut').addEventListener('submit', e => { const ff = e.target.closest('[data-act=frevform]'); if (ff) { e.preventDefault(); const t = str($('r_txt').value); if (t) reviseFrqs(t, ff.dataset.k); return; } const f = e.target.closest('[data-act=revform]'); if (!f) return; e.preventDefault(); const t = str($('r_txt').value); if (t) reviseOne(S.drafts, f.dataset.k, t, renderDrafts, 'wStatus'); });
   $('iOut').addEventListener('click', draftClicks(() => S.idrafts, renderImports, 'iStatus'));
   $('iOut').addEventListener('submit', e => { const f = e.target.closest('[data-act=revform]'); if (!f) return; e.preventDefault(); const t = str($('r_txt').value); if (t) reviseOne(S.idrafts, f.dataset.k, t, renderImports, 'iStatus'); });

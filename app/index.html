@@ -140,6 +140,8 @@ table.data th{background:var(--blue-soft)}
 .subtabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 14px}
 .subtabs button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
 .fpart{display:grid;gap:4px}
+.fpart.sub{padding-left:34px}
+.scen .txt b.sh{display:block;font-family:var(--sans);font-size:15px;margin-top:6px}
 details.guide{border-top:1px solid var(--line);padding-top:6px}
 details.guide .gpart{padding:8px 0 4px;display:grid;gap:4px}
 details.guide ul{margin:0;padding-left:1.4em;display:grid;gap:4px;font-size:15px}
@@ -173,10 +175,14 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
         </div>
         <label class="frq hide">FRQ type<select id="wType">
           <option value="q2">Q2: Personal Finance</option>
-          <option value="q3">Q3: Business Concept Application</option></select></label>
-        <label>Unit<select id="wUnit"></select></label>
-        <label>Topic<select id="wTopic"></select></label>
-        <div><label>Learning objectives</label><div class="los" id="wLos"></div></div>
+          <option value="q3">Q3: Business Concept Application</option>
+          <option value="q4">Q4: Business Decision</option></select></label>
+        <p class="small muted frq hide" id="wTypeHint" style="margin:-4px 0 0"></p>
+        <div class="frq hide"><label>Units your students have learned</label><div class="los" id="wFUnits"></div></div>
+        <label class="frq hide">Focus topic <span class="muted">(optional)</span><select id="wFTopic"></select></label>
+        <label class="mcq">Unit<select id="wUnit"></select></label>
+        <label class="mcq">Topic<select id="wTopic"></select></label>
+        <div class="mcq"><label>Learning objectives</label><div class="los" id="wLos"></div></div>
         <div class="row">
           <label class="frq hide">How many<select id="wFCount"><option selected>1</option><option>2</option></select></label>
           <label class="mcq">How many<select id="wCount"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
@@ -218,6 +224,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
         <label>Search<input id="bSearch" type="search" placeholder="Words, or a code like 2.5.A"></label>
         <label>Unit<select id="bUnit"><option value="">All units</option></select></label>
         <label>Topic<select id="bTopic"><option value="">All topics</option></select></label>
+        <label id="bFTypeL" class="hide">FRQ type<select id="bFType"><option value="">All types</option><option value="q2">Q2: Personal Finance</option><option value="q3">Q3: Business Concept Application</option><option value="q4">Q4: Business Decision</option></select></label>
         <label>Use<select id="bUse"><option value="">Any</option><option value="unused">Not on an assessment</option><option value="used">On an assessment</option></select></label>
         <label>Added by<select id="bBy"><option value="">Anyone</option></select></label>
       </div>
