@@ -42,11 +42,14 @@ const $ = id => document.getElementById(id);
 const DRIVE = 'Google Drive';
 const STEPS = [
   ['cdn', 'Load code from GitHub through jsDelivr'],
+  ['npm', 'Load code from an npm package through jsDelivr'],
+  ['cdnjs', 'Load code from cdnjs'],
   ['conn', 'Google Drive is connected'],
   ['small', 'Save a small bank file to the folder'],
   ['readSmall', 'Read it back exactly'],
-  ['big', 'Save a large bank file (about 1.5 MB)'],
-  ['readBig', 'Read the large file back exactly'],
+  ['big', 'Save a large bank (about 1.5 MB), compressed'],
+  ['readBig', 'Read the large compressed file back exactly'],
+  ['bigFile', 'Save the large bank uncompressed as a file upload'],
   ['list', 'List the bank files in the folder'],
   ['trash', 'Move the test files to the trash']
 ];
@@ -117,11 +120,16 @@ $('go').onclick = async () => {
   const small = bankText(4), big = bankText(1500);
   let smallId = '', bigId = '';
 
-  await step('cdn', () => new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/gh/jquery/jquery@3.7.1/dist/jquery.min.js';
-    s.onload = () => window.jQuery ? res('A script from a GitHub repository loaded.') : rej({ code: 'not_loaded', message: 'The script loaded but did nothing.' });
-    s.onerror = () => rej({ code: 'blocked', message: 'The page wasn’t allowed to load it.' }); document.head.append(s);
-  }));
+  const tryScript = (src, test) => new Promise((res, rej) => {
+    const el = document.createElement('script'); el.src = src;
+    el.onload = () => test() ? res('Loaded.') : rej({ code: 'not_loaded', message: 'The script loaded but did nothing.' });
+    el.onerror = () => rej({ code: 'blocked', message: 'The page wasn’t allowed to load it.' }); document.head.append(el);
+  });
+  await step('cdn', () => tryScript('https://cdn.jsdelivr.net/gh/jquery/jquery@3.7.1/dist/jquery.min.js', () => window.jQuery));
+  await step('npm', () => tryScript('https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js', () => window._ && window._.VERSION));
+  await step('cdnjs', () => tryScript('https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.10/dayjs.min.js', () => window.dayjs));
+  const lt0 = await mcp.listTools().catch(e => ({ err: e.code }));
+  await log('fileArgs', true, { note: 'fileArgs=' + String(lt0.fileArgs) + (lt0.err ? ' err=' + lt0.err : '') });
 
   const okSmall = await step('small', async () => {
     const r = await call('create_file', { title: `Business Buddy bank - test - ${runId}.json`, parentId: folder, textContent: small, contentMimeType: 'application/json', disableConversionToGoogleType: true });
@@ -137,28 +145,26 @@ $('go').onclick = async () => {
     return 'Matched character for character.';
   }); else mark('readSmall', 'skip');
 
+  const gz = async txt => { const b = await new Response(new Blob([txt]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); let bin = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(bin); };
+  const gunzip = async b64 => { const bin = atob(b64.replace(/\s+/g, '')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); };
+  let gzB64 = '';
   const okBig = await step('big', async () => {
-    const lt = await mcp.listTools().catch(() => ({}));
-    const input = { title: `Business Buddy bank - test big - ${runId}.json`, parentId: folder, contentMimeType: 'application/json', disableConversionToGoogleType: true };
-    let how;
-    if (lt.fileArgs) { input.base64Content = { $file: { data: new Blob([big], { type: 'application/json' }), name: 'bank.json', type: 'application/json' } }; how = 'as a file'; }
-    else { input.textContent = big; how = 'as text (no file route here)'; }
-    let r;
-    try { r = await call('create_file', input); }
-    catch (e) {
-      if (!lt.fileArgs || e.code !== 'bad_request') throw e;
-      input.base64Content = { $file: { data: new Blob([big], { type: 'text/plain' }), name: 'bank.txt', type: 'text/plain' } }; input.contentMimeType = 'text/plain'; how = 'as a text file';
-      r = await call('create_file', input);
-    }
+    gzB64 = await gz(big);
+    const r = await call('create_file', { title: `Business Buddy bank - test big - ${runId}.json.gz`, parentId: folder, base64Content: gzB64, contentMimeType: 'application/gzip', disableConversionToGoogleType: true });
     bigId = idOf(r.payload); if (!bigId) throw { code: 'no_id', message: short(r.payload).slice(0, 300) };
-    made.push(bigId); return `Saved ${(big.length / 1048576).toFixed(2)} MB ${how}.`;
+    made.push(bigId); return `${(big.length / 1048576).toFixed(2)} MB of bank compressed to ${(gzB64.length / 1024).toFixed(0)} KB and saved.`;
   });
   if (okBig) await step('readBig', async () => {
     const r = await call('download_file_content', { fileId: bigId });
-    const txt = decode(b64Of(r.payload));
+    const txt = await gunzip(b64Of(r.payload));
     if (txt !== big) throw { code: 'mismatch', message: `Read ${txt.length} characters; expected ${big.length}.` };
     return 'Matched character for character.';
   }); else mark('readBig', 'skip');
+  await step('bigFile', async () => {
+    if (!lt0.fileArgs) throw { code: 'no_file_route', message: 'This view can’t send files to connectors (fine: compression covers it).' };
+    const r = await call('create_file', { title: `Business Buddy bank - test file - ${runId}.json`, parentId: folder, base64Content: { $file: { data: new Blob([big], { type: 'application/json' }), name: 'bank.json', type: 'application/json' } }, contentMimeType: 'application/json', disableConversionToGoogleType: true });
+    const id = idOf(r.payload); if (id) made.push(id); return 'Saved as a file upload.';
+  });
 
   await step('list', async () => {
     const r = await call('search_files', { query: `parentId = '${folder}' and title contains 'Business Buddy bank' and trashed = false`, excludeContentSnippets: true, includeRichMetadata: true, orderBy: 'modifiedTime desc', pageSize: 50 });
