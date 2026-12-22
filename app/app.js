@@ -52,7 +52,8 @@ function errMsg(e) {
     not_granted: 'Claude wasn’t allowed for this page. Reload the page and choose Allow when asked.',
     sampling_disabled: 'Claude isn’t available on this account.',
     rate_limited: 'You’ve reached your Claude usage limit for now. Try again in a little while.',
-    invalid_json: 'Claude’s answer came back in an unexpected shape. Try again.',
+    invalid_json: 'Claude’s answer came back in an unexpected shape twice. Try again, maybe asking for a little less.',
+    too_long: 'Claude’s answer was too long to finish. Try asking for fewer questions, or a shorter file or section.',
     prompt_too_large: 'That’s too much text for one request. Try a shorter file or fewer sections.',
     refused: 'Claude declined this request. Try rewording it.',
     session_expired: 'Please sign in to Claude again, then reload.',
@@ -69,7 +70,32 @@ async function ask(prompt, { signal, tier, images } = {}) {
   if (signal) opts.signal = signal;
   if (tier) opts.modelTier = tier;
   if (images && images.length) opts.images = images;
-  return S.sample.json(prompt, opts);
+  try {
+    return await S.sample.json(prompt, opts);
+  } catch (e) {
+    if (!e || e.code !== 'invalid_json') throw e;
+    // Claude's reply wasn't clean JSON: salvage it if it is only wrapped in extra text, else ask once more.
+    const v = looseJson(e.text);
+    if (v !== undefined) return v;
+    if (signal && signal.aborted) throw { code: 'cancelled' };
+    const again = typeof prompt === 'string' ? prompt + '\n\nReply with only the JSON value, with no other text before or after it.' : prompt;
+    const r = await S.sample(again, opts);
+    const w = looseJson(r && r.text);
+    if (w !== undefined) return w;
+    throw { code: r && r.truncated ? 'too_long' : 'invalid_json' };
+  }
+}
+
+function looseJson(t) {
+  if (!t) return undefined;
+  let s = String(t).replace(/^\s*```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  const i = s.search(/[\[{]/);
+  if (i < 0) return undefined;
+  const j = s.lastIndexOf(s[i] === '{' ? '}' : ']');
+  if (j <= i) return undefined;
+  s = s.slice(i, j + 1);
+  for (const c of [s, s.replace(/,\s*([}\]])/g, '$1')]) { try { return JSON.parse(c); } catch (_) {} }
+  return undefined;
 }
 
 const LIBS = {
