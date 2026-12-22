@@ -567,7 +567,7 @@ async function bankClick(e) {
   }
   else if (act === 'ssave') {
     const id = b.closest('.edit').dataset.k; const s = readSetEditor();
-    try { await S.db.doc('sets/' + id).update({ title: s.title, text: s.text, tableJson: s.table ? JSON.stringify(s.table) : '', chartsJson: s.charts.length ? JSON.stringify(s.charts) : '' }); S.editing = null; toast('Scenario updated.'); }
+    try { await S.db.doc('sets/' + id).update({ title: s.title, text: s.text, tableJson: s.table ? JSON.stringify(s.table) : '', chartsJson: s.charts.length ? JSON.stringify(s.charts) : '', updated: Date.now() }); S.editing = null; toast('Scenario updated.'); }
     catch (err) { toast('Couldn’t save: ' + (err.code || 'error')); }
     renderBank();
   }
@@ -1126,7 +1126,7 @@ async function libRename(e) {
   const f = e.target.closest('[data-l=rensave]'); if (!f) return; e.preventDefault();
   const t = str($('lRename').value), id = f.dataset.id; S.lRename = null;
   if (t) {
-    try { const d = JSON.parse(S.ws[id].docJson); d.title = t; if (arr(d.ideas).length === 1) d.ideas[0].title = t; await S.db.doc('worksheets/' + id).update({ title: t, docJson: JSON.stringify(d) }); if (S.pSavedId === id && S.pDoc) S.pDoc.title = t; }
+    try { const d = JSON.parse(S.ws[id].docJson); d.title = t; if (arr(d.ideas).length === 1) d.ideas[0].title = t; await S.db.doc('worksheets/' + id).update({ title: t, docJson: JSON.stringify(d), updated: Date.now() }); if (S.pSavedId === id && S.pDoc) S.pDoc.title = t; }
     catch { toast('Couldn’t rename.'); }
   }
   renderLib();
@@ -1547,11 +1547,57 @@ function renderCourse() {
 async function courseClick(e) {
   const t = e.target;
   if (t.dataset.wt) { const tp = S.topic[t.dataset.wt]; $('wUnit').value = tp.unit; wTopics(); $('wTopic').value = tp.id; wLos(); saveWForm(); location.hash = 'write'; window.scrollTo(0, 0); }
-  if (t.dataset.restore) { await S.db.doc((t.dataset.col || 'questions') + '/' + t.dataset.restore).update({ deleted: false, deletedAt: null }).then(() => toast('Restored to the bank.'), () => toast('Couldn’t restore.')); }
+  if (t.dataset.restore) { await S.db.doc((t.dataset.col || 'questions') + '/' + t.dataset.restore).update({ deleted: false, deletedAt: null, updated: Date.now() }).then(() => toast('Restored to the bank.'), () => toast('Couldn’t restore.')); }
   if (t.id === 'cBackup') {
-    const data = { app: 'Business Buddy', exported: new Date().toString(), questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws };
-    await download(`business-buddy-backup-${today()}.json`, JSON.stringify(data, null, 1));
+    await download(`business-buddy-backup-${today()}.json`, bankFile());
   }
+  if (t.id === 'mShare') {
+    if (!bankLoaded()) { toast('The bank is still loading. Try again in a moment.'); return; }
+    const who = str($('who').textContent).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    await download(`bank-${who || 'shared'}.json`, bankFile());
+  }
+  if (t.id === 'mGo') await mergeSave();
+  if (t.id === 'mCancel') { S.merge = null; renderMerge(); }
+}
+const bankFile = () => JSON.stringify({ app: 'Business Buddy', exported: new Date().toString(), questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws }, null, 1);
+const bankLoaded = () => S.db && ['q', 'sets', 'asm', 'ws', 'frq'].every(k => S.ready[k]);
+
+/* ---------- merging a colleague's bank file ---------- */
+const mergePlan = file => BBMerge.plan({ questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws }, file, { lo: S.lo, ek: S.ek, topic: S.topic });
+async function mergePick() {
+  const f = $('mFile').files[0]; S.merge = null; renderMerge(); if (!f) return;
+  if (!bankLoaded()) { status('mStatus', 'Your bank is still loading. Choose the file again in a moment.', true); $('mFile').value = ''; return; }
+  if (!S.canWrite) { status('mStatus', 'Merging needs edit access to this copy of Business Buddy.', true); return; }
+  try {
+    const file = JSON.parse(await f.text());
+    S.merge = { file, name: f.name, plan: mergePlan(file) };
+    status('mStatus', '');
+  } catch { status('mStatus', 'That isn’t a Business Buddy bank file. Choose a .json file made with “Download my bank to share”.', true); }
+  $('mFile').value = ''; renderMerge();
+}
+function renderMerge() {
+  const m = S.merge, box = $('mOut'); if (!m) { box.innerHTML = ''; return; }
+  const p = m.plan, ls = BBMerge.lines(p.count);
+  const extra = [p.same ? `${p.same} matching question${p.same === 1 ? '' : 's'} you already have will be left out.` : '', p.skipped ? `${p.skipped} item${p.skipped === 1 ? '' : 's'} couldn’t be read and will be left out.` : ''].filter(Boolean);
+  box.innerHTML = `<div class="item"><div class="grow"><b>${esc(m.name)}</b>${p.writes.length ? (ls.length ? ls : ['Update the list of deleted questions']).map(l => `<div>${esc(l)}</div>`).join('') : '<div>Nothing new. Your bank already has everything in this file.</div>'}${extra.map(l => `<div class="small muted">${esc(l)}</div>`).join('')}</div>
+    ${p.writes.length ? '<button type="button" class="pri" id="mGo">Merge into my bank</button>' : ''}<button type="button" id="mCancel">${p.writes.length ? 'Cancel' : 'Close'}</button></div>`;
+}
+async function mergeSave() {
+  if (!S.merge || S.merging) return;
+  S.merging = true; $('mGo').disabled = true; $('mCancel').disabled = true;
+  let done = 0, total = 0;
+  try {
+    const p = mergePlan(S.merge.file); total = p.writes.length; // the bank may have changed since the preview
+    // Scenarios go first so that no question appears without its scenario.
+    for (const part of [p.writes.filter(w => w.path.startsWith('sets/')), p.writes.filter(w => !w.path.startsWith('sets/'))])
+      for (let i = 0; i < part.length; i += 5) {
+        await Promise.all(part.slice(i, i + 5).map(w => S.db.doc(w.path).set(w.data).then(() => { done++; })));
+        status('mStatus', `Merging: ${done} of ${total}`);
+      }
+    S.merge = null; status('mStatus', 'Merged. Your bank is up to date with that file.');
+  } catch (err) {
+    status('mStatus', (err && err.code === 'quota_exceeded' ? 'The bank is full.' : 'The merge stopped partway.') + ` ${done} of ${total} items were saved. It’s safe to choose the same file again.`, true); S.merge = null;
+  } finally { S.merging = false; renderMerge(); }
 }
 
 /* ---------- routing and data ---------- */
@@ -1647,6 +1693,7 @@ async function init() {
   $('lUnit').innerHTML = '<option value="">All units</option>' + S.fw.units.map(u => `<option value="${u.id}">${esc(unitLabel(u))}</option>`).join('');
   S.pSub = store.get('psub', 'create'); pSub(S.pSub);
   $('cOut').addEventListener('click', courseClick);
+  $('mFile').onchange = mergePick;
   document.querySelector('[data-view=course] .panel').addEventListener('click', courseClick);
 
   wMode(S.wMode);

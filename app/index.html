@@ -327,7 +327,13 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
     <p class="lead">How many saved questions each CED topic has, and how many of its learning objectives they cover. Select Write to fill a gap.</p>
     <div id="cOut" class="cov"></div>
     <div class="panel" style="margin-top:32px">
-      <h3>Backup and deleted questions</h3>
+      <h3>Share banks with colleagues</h3>
+      <p class="small muted">Merge a colleague’s bank file into yours, then download yours for them. New items are added. When you both have an item, the most recent edit or deletion wins.</p>
+      <label>1. Merge a colleague’s file<input type="file" id="mFile" accept=".json,application/json"></label>
+      <div class="status" id="mStatus" role="status"></div>
+      <div id="mOut" class="list"></div>
+      <div><p class="small muted" style="margin:0 0 6px">2. Download your updated bank and upload it to your shared repo</p><button class="pri" id="mShare" type="button">Download my bank to share</button></div>
+      <h3 style="margin-top:14px">Backup and deleted questions</h3>
       <p class="small muted">Download everything (questions, scenarios, assessments, worksheets) as one file you can keep. Deleted questions can be restored below.</p>
       <div class="row"><button class="fit" id="cBackup" type="button">Download backup (.json)</button></div>
       <div id="cDeleted" class="list"></div>
@@ -336,6 +342,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
 </main>
 <div id="toast" class="toast hide" role="status"></div>
 <script src="charts.js"></script>
+<script src="merge.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
