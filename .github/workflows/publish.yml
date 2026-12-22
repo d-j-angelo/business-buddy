@@ -1,0 +1,34 @@
+# Publishes the app to npm whenever app/ changes on main, so every teacher's copy
+# (which loads ap-business-buddy@1 from jsDelivr) picks up the new version.
+# Uses npm trusted publishing (no key to renew); a NPM_TOKEN secret is only needed for the first publish.
+name: Publish Business Buddy
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "boot.js", "build.py", "package.json"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Use a recent npm (needed for trusted publishing)
+        run: npm install -g npm@latest
+      - name: Build
+        run: python3 build.py --version 1.0.${{ github.run_number }}
+      - name: Publish to npm
+        working-directory: build/pkg
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Tell jsDelivr to serve the new version now
+        run: |
+          sleep 20
+          curl -fsS "https://purge.jsdelivr.net/npm/ap-business-buddy@1/dist/boot.js" || echo "Purge failed; copies update within about 12 hours instead."

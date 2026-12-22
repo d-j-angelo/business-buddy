@@ -1,0 +1,10 @@
+{
+  "name": "ap-business-buddy",
+  "version": "1.0.0",
+  "description": "Business Buddy: an AP Business with Personal Finance question and materials workshop that runs as a Claude artifact.",
+  "license": "UNLICENSED",
+  "files": [
+    "dist",
+    "README.md"
+  ]
+}

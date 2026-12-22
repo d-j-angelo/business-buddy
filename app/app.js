@@ -29,6 +29,7 @@ function note(m) { const n = $('offline'); n.textContent = m || ''; n.classList.
 function status(id, m, err) { const s = $(id); s.textContent = m || ''; s.classList.toggle('err', !!err); }
 function fmtDate(ms) { if (!ms) return ''; const d = new Date(ms); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
 function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+const byMe = () => ({ by: S.me || '', byName: S.myName || '' });
 function nameOf(id) { if (!id) return 'Someone'; if (id === S.me) return 'You'; return S.names[id] || 'A colleague'; }
 
 function thinking(where, label) {
@@ -457,13 +458,13 @@ async function saveGroups(groups, source) {
     let setId = null;
     if (g.set) {
       const ref = S.db.collection('sets').doc();
-      await ref.set({ title: g.set.title || '', text: g.set.text || '', tableJson: g.set.table ? JSON.stringify(g.set.table) : '', chartsJson: (g.set.charts || []).length ? JSON.stringify(g.set.charts) : '', topic: sel[0].topic || '', by: S.me || '', at: Date.now() });
+      await ref.set({ title: g.set.title || '', text: g.set.text || '', tableJson: g.set.table ? JSON.stringify(g.set.table) : '', chartsJson: (g.set.charts || []).length ? JSON.stringify(g.set.charts) : '', topic: sel[0].topic || '', ...byMe(), at: Date.now() });
       setId = ref.id;
     }
     for (let i = 0; i < sel.length; i++) {
       const q = sel[i];
       const ref = S.db.collection('questions').doc();
-      await ref.set({ stem: q.stem, choices: q.choices, answer: q.answer, explanation: q.explanation || '', lo: q.lo || [], ek: q.ek || [], skill: q.skill || '', calc: q.calc || null, topic: q.topic || '', unit: q.unit || '', setId, setOrder: i, source, needsFigure: !!q.needsFigure, by: S.me || '', at: Date.now(), updated: Date.now(), deleted: false });
+      await ref.set({ stem: q.stem, choices: q.choices, answer: q.answer, explanation: q.explanation || '', lo: q.lo || [], ek: q.ek || [], skill: q.skill || '', calc: q.calc || null, topic: q.topic || '', unit: q.unit || '', setId, setOrder: i, source, needsFigure: !!q.needsFigure, ...byMe(), at: Date.now(), updated: Date.now(), deleted: false });
       ids.push(ref.id);
     }
   }
@@ -478,7 +479,7 @@ async function saveDrafts(which) {
     let msg = `Saved ${ids.length} question${ids.length === 1 ? '' : 's'} to the bank.`;
     if (isImp && $('iAsm').checked && ids.length) {
       const title = str($('iAsmName').value) || 'Imported test';
-      await S.db.collection('assessments').doc().set({ title, instructions: '', items: ids, perm: {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() });
+      await S.db.collection('assessments').doc().set({ title, instructions: '', items: ids, perm: {}, orig: null, ...byMe(), at: Date.now(), updated: Date.now() });
       msg += ` Made the assessment “${title}”.`;
     }
     for (const g of list) g.questions = g.questions.filter(q => !q.sel);
@@ -581,7 +582,7 @@ async function bankAdd() {
   if (S.bMode === 'frq') {
     const chosen = Object.keys(S.frq).filter(f => S.fsel.has(f)).sort((a, b) => (S.frq[a].at || 0) - (S.frq[b].at || 0));
     try {
-      if (id === '__new') { const ref = S.db.collection('assessments').doc(); await ref.set({ title: 'New assessment, ' + fmtDate(Date.now()), instructions: '', items: [], frqs: chosen, perm: {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() }); id = ref.id; }
+      if (id === '__new') { const ref = S.db.collection('assessments').doc(); await ref.set({ title: 'New assessment, ' + fmtDate(Date.now()), instructions: '', items: [], frqs: chosen, perm: {}, orig: null, ...byMe(), at: Date.now(), updated: Date.now() }); id = ref.id; }
       else { const fr = [...arr(S.asm[id].frqs)]; for (const f of chosen) if (!fr.includes(f)) fr.push(f); await S.db.doc('assessments/' + id).update({ frqs: fr, updated: Date.now() }); }
       S.fsel.clear(); toast(`Added ${chosen.length} free-response question${chosen.length === 1 ? '' : 's'} to Section II.`);
       S.curAsm = id; location.hash = 'assessments';
@@ -600,7 +601,7 @@ async function bankAdd() {
   try {
     if (id === '__new') {
       const ref = S.db.collection('assessments').doc();
-      await ref.set({ title: 'New assessment, ' + fmtDate(Date.now()), instructions: '', items: sorted, perm: {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() });
+      await ref.set({ title: 'New assessment, ' + fmtDate(Date.now()), instructions: '', items: sorted, perm: {}, orig: null, ...byMe(), at: Date.now(), updated: Date.now() });
       id = ref.id;
     } else {
       const a = S.asm[id]; const items = [...(a.items || [])];
@@ -797,7 +798,7 @@ async function asmClick(e) {
     else if (t.dataset.x === 'unshuffle') { await ref.update({ items: a.orig.filter(x => a.items.includes(x)).concat(a.items.filter(x => !a.orig.includes(x))), perm: {}, orig: null, updated: Date.now() }); }
     else if (t.dataset.x === 'copy') {
       const r2 = S.db.collection('assessments').doc();
-      await r2.set({ title: a.title + ' (copy)', instructions: a.instructions || '', items: a.items || [], frqs: a.frqs || [], perm: a.perm || {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() });
+      await r2.set({ title: a.title + ' (copy)', instructions: a.instructions || '', items: a.items || [], frqs: a.frqs || [], perm: a.perm || {}, orig: null, ...byMe(), at: Date.now(), updated: Date.now() });
       S.curAsm = r2.id; toast('Copied. Shuffle the copy to make a Form B.');
     }
     else if (t.dataset.x === 'delete') {
@@ -1061,7 +1062,7 @@ async function saveLib(d, existingId) {
   const los = [...new Set(arr(d.kind === 'worksheet' ? d.los : arr(d.ideas).flatMap(i => arr(i.los))).map(codeOf).filter(c => S.lo[c]))];
   const body = { title: d.title || 'Untitled', kind: kindOf(d), group: groupOf(d), source: d.source || '', los, units: [...new Set(los.map(c => c[0]))], docJson: JSON.stringify(d), updated: Date.now() };
   if (existingId && S.ws[existingId]) { await S.db.doc('worksheets/' + existingId).update(body); return existingId; }
-  const ref = S.db.collection('worksheets').doc(); await ref.set({ ...body, pinned: false, by: S.me || '', at: Date.now() }); return ref.id;
+  const ref = S.db.collection('worksheets').doc(); await ref.set({ ...body, pinned: false, ...byMe(), at: Date.now() }); return ref.id;
 }
 function pSub(v) {
   S.pSub = v; store.set('psub', v);
@@ -1452,7 +1453,7 @@ async function saveFrqs() {
   $('wSave').disabled = true;
   try {
     const sel = S.fdrafts.filter(f => f.sel);
-    for (const f of sel) await S.db.collection('frqs').doc().set({ ...frqToDb(f), by: S.me || '', at: Date.now(), updated: Date.now(), deleted: false });
+    for (const f of sel) await S.db.collection('frqs').doc().set({ ...frqToDb(f), ...byMe(), at: Date.now(), updated: Date.now(), deleted: false });
     S.fdrafts = S.fdrafts.filter(f => !f.sel); persistDrafts();
     toast(`Saved ${sel.length} free-response question${sel.length === 1 ? '' : 's'} to the bank.`);
   } catch (err) { toast(err && err.code === 'quota_exceeded' ? 'The shared database is full. Delete old items, then try again.' : 'Couldn’t save: ' + ((err && (err.message || err.code)) || 'unknown error')); }
@@ -1551,53 +1552,21 @@ async function courseClick(e) {
   if (t.id === 'cBackup') {
     await download(`business-buddy-backup-${today()}.json`, bankFile());
   }
-  if (t.id === 'mShare') {
-    if (!bankLoaded()) { toast('The bank is still loading. Try again in a moment.'); return; }
-    const who = str($('who').textContent).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-    await download(`bank-${who || 'shared'}.json`, bankFile());
-  }
-  if (t.id === 'mGo') await mergeSave();
-  if (t.id === 'mCancel') { S.merge = null; renderMerge(); }
 }
 const bankFile = () => JSON.stringify({ app: 'Business Buddy', exported: new Date().toString(), questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws }, null, 1);
 const bankLoaded = () => S.db && ['q', 'sets', 'asm', 'ws', 'frq'].every(k => S.ready[k]);
 
-/* ---------- merging a colleague's bank file ---------- */
+/* ---------- merging a colleague's bank (used by sync.js) ---------- */
 const mergePlan = file => BBMerge.plan({ questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws }, file, { lo: S.lo, ek: S.ek, topic: S.topic });
-async function mergePick() {
-  const f = $('mFile').files[0]; S.merge = null; renderMerge(); if (!f) return;
-  if (!bankLoaded()) { status('mStatus', 'Your bank is still loading. Choose the file again in a moment.', true); $('mFile').value = ''; return; }
-  if (!S.canWrite) { status('mStatus', 'Merging needs edit access to this copy of Business Buddy.', true); return; }
-  try {
-    const file = JSON.parse(await f.text());
-    S.merge = { file, name: f.name, plan: mergePlan(file) };
-    status('mStatus', '');
-  } catch { status('mStatus', 'That isn’t a Business Buddy bank file. Choose a .json file made with “Download my bank to share”.', true); }
-  $('mFile').value = ''; renderMerge();
-}
-function renderMerge() {
-  const m = S.merge, box = $('mOut'); if (!m) { box.innerHTML = ''; return; }
-  const p = m.plan, ls = BBMerge.lines(p.count);
-  const extra = [p.same ? `${p.same} matching question${p.same === 1 ? '' : 's'} you already have will be left out.` : '', p.skipped ? `${p.skipped} item${p.skipped === 1 ? '' : 's'} couldn’t be read and will be left out.` : ''].filter(Boolean);
-  box.innerHTML = `<div class="item"><div class="grow"><b>${esc(m.name)}</b>${p.writes.length ? (ls.length ? ls : ['Update the list of deleted questions']).map(l => `<div>${esc(l)}</div>`).join('') : '<div>Nothing new. Your bank already has everything in this file.</div>'}${extra.map(l => `<div class="small muted">${esc(l)}</div>`).join('')}</div>
-    ${p.writes.length ? '<button type="button" class="pri" id="mGo">Merge into my bank</button>' : ''}<button type="button" id="mCancel">${p.writes.length ? 'Cancel' : 'Close'}</button></div>`;
-}
-async function mergeSave() {
-  if (!S.merge || S.merging) return;
-  S.merging = true; $('mGo').disabled = true; $('mCancel').disabled = true;
-  let done = 0, total = 0;
-  try {
-    const p = mergePlan(S.merge.file); total = p.writes.length; // the bank may have changed since the preview
-    // Scenarios go first so that no question appears without its scenario.
-    for (const part of [p.writes.filter(w => w.path.startsWith('sets/')), p.writes.filter(w => !w.path.startsWith('sets/'))])
-      for (let i = 0; i < part.length; i += 5) {
-        await Promise.all(part.slice(i, i + 5).map(w => S.db.doc(w.path).set(w.data).then(() => { done++; })));
-        status('mStatus', `Merging: ${done} of ${total}`);
-      }
-    S.merge = null; status('mStatus', 'Merged. Your bank is up to date with that file.');
-  } catch (err) {
-    status('mStatus', (err && err.code === 'quota_exceeded' ? 'The bank is full.' : 'The merge stopped partway.') + ` ${done} of ${total} items were saved. It’s safe to choose the same file again.`, true); S.merge = null;
-  } finally { S.merging = false; renderMerge(); }
+async function applyWrites(writes, progress) {
+  let done = 0;
+  // Scenarios go first so that no question appears without its scenario.
+  for (const part of [writes.filter(w => w.path.startsWith('sets/')), writes.filter(w => !w.path.startsWith('sets/'))])
+    for (let i = 0; i < part.length; i += 5) {
+      await Promise.all(part.slice(i, i + 5).map(w => S.db.doc(w.path).set(w.data).then(() => { done++; })));
+      if (progress) progress(done, writes.length);
+    }
+  return done;
 }
 
 /* ---------- routing and data ---------- */
@@ -1622,7 +1591,8 @@ function route() {
 function subscribe(col, key) {
   const timer = setTimeout(() => { if (!S.ready[key]) note('Can’t reach the shared bank yet. What you see may be out of date.'); }, 10000);
   S.db.collection(col).onSnapshot(snap => {
-    const m = {}; snap.docs.forEach(d => { m[d.id] = d.data(); }); S[key] = m;
+    const m = {}; snap.docs.forEach(d => { const v = d.data(); m[d.id] = v; if (v.by && v.byName && !S.names[v.by]) S.names[v.by] = v.byName; }); S[key] = m;
+    if (typeof BBSync !== 'undefined') BBSync.changed();
     if (!snap.metadata.fromCache) { clearTimeout(timer); if (!S.ready[key]) { S.ready[key] = true; if (Object.keys(S.ready).length >= 5) note(''); } }
     if (key === 'asm' && S.curAsm && !S.asm[S.curAsm]) S.curAsm = null;
     renderView();
@@ -1632,7 +1602,7 @@ function subscribe(col, key) {
 async function init() {
   window.addEventListener('hashchange', route);
   try {
-    const [fw, pr] = await Promise.all([fetch('data/framework.json').then(r => r.json()), fetch('data/projects.json').then(r => r.json())]);
+    const [fw, pr] = window.BB_DATA ? [BB_DATA.fw, BB_DATA.projects] : await Promise.all([fetch('data/framework.json').then(r => r.json()), fetch('data/projects.json').then(r => r.json())]);
     S.fw = fw; S.projects = pr; indexFw();
   } catch { note('The course data didn’t load. Reload the page.'); return; }
   unitOptions($('wUnit')); unitOptions($('bUnit'), 'All units'); topicOptions($('bTopic'), '', 'All topics');
@@ -1672,7 +1642,7 @@ async function init() {
   $('bAdd').onclick = bankAdd;
   $('aNew').onsubmit = async e => {
     e.preventDefault(); const title = str($('aNewName').value); if (!title || !S.db) return;
-    try { const ref = S.db.collection('assessments').doc(); await ref.set({ title, instructions: '', items: [], perm: {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() }); $('aNewName').value = ''; S.curAsm = ref.id; renderAsm(); }
+    try { const ref = S.db.collection('assessments').doc(); await ref.set({ title, instructions: '', items: [], perm: {}, orig: null, ...byMe(), at: Date.now(), updated: Date.now() }); $('aNewName').value = ''; S.curAsm = ref.id; renderAsm(); }
     catch (err) { toast('Couldn’t create: ' + (err.code || 'error')); }
   };
   $('aItems').addEventListener('click', e => { const id = e.target.dataset.open; if (id) { S.curAsm = id; renderAsm(); window.scrollTo(0, 0); } });
@@ -1693,7 +1663,6 @@ async function init() {
   $('lUnit').innerHTML = '<option value="">All units</option>' + S.fw.units.map(u => `<option value="${u.id}">${esc(unitLabel(u))}</option>`).join('');
   S.pSub = store.get('psub', 'create'); pSub(S.pSub);
   $('cOut').addEventListener('click', courseClick);
-  $('mFile').onchange = mergePick;
   document.querySelector('[data-view=course] .panel').addEventListener('click', courseClick);
 
   wMode(S.wMode);
@@ -1706,13 +1675,15 @@ async function init() {
   S.db = db; S.sample = sample; S.user = user; S.dl = dl;
   if (user) {
     try { S.me = await user.id(); } catch {}
-    try { const me = await user.me(); if (me && me.name) $('who').textContent = me.name; } catch {}
+    try { const me = await user.me(); if (me && me.name) { $('who').textContent = me.name; S.myName = me.name; } } catch {}
     try { const w = await user.can('data.write'); if (w === false) { S.canWrite = false; note('You can browse everything, but saving needs edit access. Ask the owner to share Business Buddy with you as an Editor.'); } } catch {}
   }
   if (!db) { note('The shared bank isn’t available in this view. Open Business Buddy in Claude while signed in.'); renderView(); return; }
   subscribe('questions', 'q'); subscribe('sets', 'sets'); subscribe('assessments', 'asm'); subscribe('worksheets', 'ws'); subscribe('frqs', 'frq');
   if (!sample) status('wStatus', errMsg({ code: 'no_sample' }), true);
   renderView();
+  if (typeof BBSync !== 'undefined') BBSync.start({ S, bankLoaded, mergePlan, applyWrites, status, esc });
 }
+window.BBApp = { S, byMe, nameOf, bankLoaded };
 init();
 }

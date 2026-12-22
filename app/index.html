@@ -148,6 +148,8 @@ details.guide ul{margin:0;padding-left:1.4em;display:grid;gap:4px;font-size:15px
 details.guide ul.ok li::marker{content:"✓  ";color:var(--ok)}
 details.guide ul.no li::marker{content:"✗  ";color:var(--red)}
 .sechead{font-family:var(--serif);font-size:22px;font-weight:600;margin:10px 0 4px}
+.brand .sync{font-size:13px;color:inherit;opacity:.85;margin-left:12px;text-decoration:underline;text-underline-offset:3px}
+.brand .sync.bad{opacity:1;font-weight:600}
 .hide{display:none!important}
 details summary{cursor:pointer;font-weight:600;padding:6px 0}
 @media(max-width:600px){table{font-size:13px}}
@@ -155,7 +157,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
 </head>
 <body>
 <header class="top">
-  <div class="brand"><h1>Business Buddy</h1><span>AP Business with Personal Finance</span><span class="who" id="who"></span></div>
+  <div class="brand"><h1>Business Buddy</h1><span>AP Business with Personal Finance</span><span class="who" id="who"></span><a class="sync" id="syChip" href="#course" hidden></a></div>
   <nav id="nav" aria-label="Sections">
     <a href="#write">Write</a><a href="#bank">Bank</a><a href="#import">Import</a><a href="#assessments">Assessments</a><a href="#projects">Projects</a><a href="#course">Course</a>
   </nav>
@@ -327,12 +329,12 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
     <p class="lead">How many saved questions each CED topic has, and how many of its learning objectives they cover. Select Write to fill a gap.</p>
     <div id="cOut" class="cov"></div>
     <div class="panel" style="margin-top:32px">
-      <h3>Share banks with colleagues</h3>
-      <p class="small muted">Merge a colleague’s bank file into yours, then download yours for them. New items are added. When you both have an item, the most recent edit or deletion wins.</p>
-      <label>1. Merge a colleague’s file<input type="file" id="mFile" accept=".json,application/json"></label>
-      <div class="status" id="mStatus" role="status"></div>
-      <div id="mOut" class="list"></div>
-      <div><p class="small muted" style="margin:0 0 6px">2. Download your updated bank and upload it to your shared repo</p><button class="pri" id="mShare" type="button">Download my bank to share</button></div>
+      <h3>Share with colleagues</h3>
+      <p class="small muted">Business Buddy keeps a copy of your bank in a shared Google Drive folder and reads your colleagues’ copies from it, so everyone sees each other’s questions, assessments, and Library items. It syncs when you open it, about a minute after you save something, and every few minutes while it’s open.</p>
+      <div class="row" style="align-items:end"><label style="flex:1">Shared Google Drive folder<select id="syFolder"><option value="">Looking for folders…</option></select></label><button type="button" class="fit" id="syFind">Refresh the list</button></div>
+      <div class="row"><button type="button" class="pri fit" id="syNow">Sync now</button></div>
+      <div class="status" id="syStatus" role="status"></div>
+      <div id="syPeople" class="list"></div>
       <h3 style="margin-top:14px">Backup and deleted questions</h3>
       <p class="small muted">Download everything (questions, scenarios, assessments, worksheets) as one file you can keep. Deleted questions can be restored below.</p>
       <div class="row"><button class="fit" id="cBackup" type="button">Download backup (.json)</button></div>
@@ -343,6 +345,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
 <div id="toast" class="toast hide" role="status"></div>
 <script src="charts.js"></script>
 <script src="merge.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

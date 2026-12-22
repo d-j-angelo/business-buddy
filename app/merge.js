@@ -20,7 +20,7 @@ const BBMerge = (() => {
     const ek = v => list(v).filter(c => typeof c === 'string' && has(fw.ek, c));
     const tag = d => { const topic = has(fw.topic, d.topic) ? d.topic : ''; return { topic, unit: topic ? topic.split('.')[0] : '', lo: lo(d.lo), ek: ek(d.ek) }; };
     const skill = v => (/^[1-5]\.[A-D]$/.test(v) ? v : '');
-    const when = d => ({ by: okId(d.by) ? d.by : '', at: n(d.at), updated: stamp(d) });
+    const when = d => ({ by: okId(d.by) ? d.by : '', byName: s(d.byName, 100), at: n(d.at), updated: stamp(d) });
     const del = d => ({ deleted: d.deleted === true, deletedAt: d.deleted === true ? n(d.deletedAt) || null : null });
     const charts = v => json(v, x => Array.isArray(x) && x.every(c => c && typeof c === 'object'));
     return {
