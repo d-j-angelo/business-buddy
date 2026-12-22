@@ -41,3 +41,11 @@ fw["style"]=rng(251,257).replace("[CED p.","\n[CED p.")
 fw["style_key"]="Answer key: 1 C, 2 B, 3 B, 4 C, 5 C, 6 D, 7 D, 8 D, 9 C, 10 D, 11 C, 12 B, 13 B, 14 A, 15 C, 16 C. (Figures in these samples were images and are not included.)"
 json.dump(fw, open("../app/data/framework.json","w"), ensure_ascii=False)
 print({p["id"]:[len(s["text"]) for s in p["sections"]] for p in projects}, len(fw["style"]))
+
+# --- FRQ style material (added 2026-12-22) ---
+fw=json.load(open("../app/data/framework.json"))
+fw["frq_verbs"]=rng(250,250)
+fw["frq_q2"]=rng(278,279)
+fw["frq_q3"]=rng(280,282)
+json.dump(fw, open("../app/data/framework.json","w"), ensure_ascii=False)
+print("frq", len(fw["frq_verbs"]), len(fw["frq_q2"]), len(fw["frq_q3"]))

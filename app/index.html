@@ -139,6 +139,13 @@ table.data th{background:var(--blue-soft)}
 .subtabs{display:flex;gap:6px;margin:0 0 18px;border-bottom:1px solid var(--line)}
 .subtabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 14px}
 .subtabs button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
+.fpart{display:grid;gap:4px}
+details.guide{border-top:1px solid var(--line);padding-top:6px}
+details.guide .gpart{padding:8px 0 4px;display:grid;gap:4px}
+details.guide ul{margin:0;padding-left:1.4em;display:grid;gap:4px;font-size:15px}
+details.guide ul.ok li::marker{content:"✓  ";color:var(--ok)}
+details.guide ul.no li::marker{content:"✗  ";color:var(--red)}
+.sechead{font-family:var(--serif);font-size:22px;font-weight:600;margin:10px 0 4px}
 .hide{display:none!important}
 details summary{cursor:pointer;font-weight:600;padding:6px 0}
 @media(max-width:600px){table{font-size:13px}}
@@ -157,22 +164,30 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
   <!-- WRITE -->
   <section data-view="write">
     <h2>Write questions</h2>
-    <p class="lead">Pick a topic and Claude drafts AP-style multiple-choice questions tagged to the CED's learning objectives and essential knowledge. Check the ones you like and save them to the shared bank.</p>
+    <p class="lead">Pick a topic and Claude drafts AP-style multiple-choice questions or free-response questions with scoring guidelines, tagged to the CED's learning objectives and essential knowledge. Check the ones you like and save them to the shared bank.</p>
     <div class="grid2">
       <form class="panel" id="wForm">
+        <div class="tabs2" role="group" aria-label="Question type">
+          <button type="button" id="wModeM" aria-pressed="true">Multiple choice</button>
+          <button type="button" id="wModeF" aria-pressed="false">Free response</button>
+        </div>
+        <label class="frq hide">FRQ type<select id="wType">
+          <option value="q2">Q2: Personal Finance</option>
+          <option value="q3">Q3: Business Concept Application</option></select></label>
         <label>Unit<select id="wUnit"></select></label>
         <label>Topic<select id="wTopic"></select></label>
         <div><label>Learning objectives</label><div class="los" id="wLos"></div></div>
         <div class="row">
-          <label>How many<select id="wCount"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
+          <label class="frq hide">How many<select id="wFCount"><option selected>1</option><option>2</option></select></label>
+          <label class="mcq">How many<select id="wCount"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
           <label>Difficulty<select id="wDiff"><option>Mixed</option><option>Easier</option><option selected>AP exam level</option><option>Harder</option></select></label>
         </div>
-        <label>Format<select id="wFormat">
+        <label class="mcq">Format<select id="wFormat">
           <option value="set">One set sharing a scenario (like the AP exam)</option>
           <option value="single">Standalone questions</option></select></label>
         <label>Scenario data<select id="wData">
           <option value="auto">Claude decides</option><option value="chart">Include a chart (bar, line, or pie)</option><option value="table">Include a data table</option><option value="both">A chart and a table</option><option value="text">Text only</option></select></label>
-        <label>Skill focus<select id="wSkill"><option value="">Any skill</option></select></label>
+        <label class="mcq">Skill focus<select id="wSkill"><option value="">Any skill</option></select></label>
         <label>Anything else? <span class="muted">(optional)</span><textarea id="wExtra" placeholder="e.g. Use a food truck business. Include one calculation question on gross profit margin."></textarea></label>
         <label class="chk"><input type="checkbox" id="wDeep"> Think harder (slower, for tricky topics)</label>
         <button class="pri" id="wGo" type="submit">Write questions</button>
@@ -197,6 +212,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
   <section data-view="bank">
     <h2>Question bank</h2>
     <p class="lead" id="bLead">Every saved question, shared between you and your colleagues.</p>
+    <div class="subtabs" role="group" aria-label="Question type"><button type="button" id="bModeM" aria-pressed="true">Multiple choice</button><button type="button" id="bModeF" aria-pressed="false">Free response</button></div>
     <div class="panel" style="margin-bottom:6px">
       <div class="row">
         <label>Search<input id="bSearch" type="search" placeholder="Words, or a code like 2.5.A"></label>

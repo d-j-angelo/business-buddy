@@ -16,7 +16,8 @@ const S = {
   fw: null, topic: {}, lo: {}, ek: {}, projects: null,
   db: null, sample: null, user: null, dl: null, me: null, canWrite: true, names: {},
   q: {}, sets: {}, asm: {}, ws: {}, ready: {},
-  drafts: store.get('drafts', []), idrafts: store.get('idrafts', []),
+  drafts: store.get('drafts', []), idrafts: store.get('idrafts', []), fdrafts: store.get('fdrafts', []), frq: {}, fsel: new Set(), frqUsedBy: {},
+  wMode: store.get('wmode', 'mcq'), bMode: store.get('bmode', 'mcq'),
   bsel: new Set(), editing: null, revising: null, curAsm: null,
   pMode: 'w', pDoc: null, pSavedId: null, view: 'write'
 };
@@ -238,16 +239,18 @@ function readEditor(q) {
   return { ...q, stem: str($('e_stem').value), choices, answer: Math.min(pick ? +pick.value : q.answer, choices.length - 1), explanation: str($('e_expl').value), lo, ek, skill: str($('e_skill').value), calc: str($('e_calc').value) ? { expression: str($('e_calc').value) } : null, topic, unit: topic ? topic.split('.')[0] : q.unit, suggested: false };
 }
 function setEditorHTML(set, k) {
+  return `<div class="edit" data-k="${esc(k)}">${scenFieldsHTML(set)}
+    <div class="row"><button type="button" class="pri fit" data-act="ssave" data-k="${esc(k)}">Save scenario</button><button type="button" class="fit" data-act="ecancel">Cancel</button></div>
+  </div>`;
+}
+function scenFieldsHTML(set) {
   const t = set.table;
   const tsv = t ? [t.columns.join(' | '), ...t.rows.map(r => r.join(' | '))].join('\n') : '';
-  return `<div class="edit" data-k="${esc(k)}">
-    <label>Scenario title<input id="s_title" value="${esc(set.title)}"></label>
+  return `<label>Scenario title<input id="s_title" value="${esc(set.title)}"></label>
     <label>Scenario<textarea id="s_text" style="min-height:150px">${esc(set.text)}</textarea></label>
     <label>Table title<input id="s_ttitle" value="${esc(t ? t.title : '')}"></label>
     <label>Table <span class="muted">(first line = column headings; separate cells with | )</span><textarea id="s_table">${esc(tsv)}</textarea></label>
-    ${[0, 1].map(i => chartEditorHTML((set.charts || [])[i], i)).join('')}
-    <div class="row"><button type="button" class="pri fit" data-act="ssave" data-k="${esc(k)}">Save scenario</button><button type="button" class="fit" data-act="ecancel">Cancel</button></div>
-  </div>`;
+    ${[0, 1].map(i => chartEditorHTML((set.charts || [])[i], i)).join('')}`;
 }
 function chartEditorHTML(c, i) {
   const body = `<div class="row">
@@ -300,12 +303,12 @@ function wLos() {
   const t = S.topic[$('wTopic').value]; if (!t) return;
   $('wLos').innerHTML = t.los.map(l => `<label class="chk"><input type="checkbox" value="${l.code}" checked><span><b>${l.code}</b> ${esc(l.text)}</span></label>`).join('');
 }
-function saveWForm() { store.set('wform', { unit: $('wUnit').value, topic: $('wTopic').value, count: $('wCount').value, diff: $('wDiff').value, format: $('wFormat').value, data: $('wData').value, skill: $('wSkill').value, extra: $('wExtra').value }); }
+function saveWForm() { store.set('wform', { type: $('wType').value, fcount: $('wFCount').value, unit: $('wUnit').value, topic: $('wTopic').value, count: $('wCount').value, diff: $('wDiff').value, format: $('wFormat').value, data: $('wData').value, skill: $('wSkill').value, extra: $('wExtra').value }); }
 function loadWForm() {
   const f = store.get('wform', null); if (!f) return wTopics();
   $('wUnit').value = f.unit || '1'; wTopics();
   if (f.topic && S.topic[f.topic] && S.topic[f.topic].unit === $('wUnit').value) { $('wTopic').value = f.topic; wLos(); }
-  for (const [id, k] of [['wCount', 'count'], ['wDiff', 'diff'], ['wFormat', 'format'], ['wData', 'data'], ['wSkill', 'skill'], ['wExtra', 'extra']]) if (f[k] != null) $(id).value = f[k];
+  for (const [id, k] of [['wType', 'type'], ['wFCount', 'fcount'], ['wCount', 'count'], ['wDiff', 'diff'], ['wFormat', 'format'], ['wData', 'data'], ['wSkill', 'skill'], ['wExtra', 'extra']]) if (f[k] != null) $(id).value = f[k];
 }
 function writerPrompt() {
   const t = S.topic[$('wTopic').value];
@@ -342,6 +345,7 @@ async function writeGo(e) {
   e.preventDefault();
   if (!$('wLos').querySelector('input:checked')) return status('wStatus', 'Check at least one learning objective.', true);
   saveWForm();
+  if (S.wMode === 'frq') return writeFrqGo();
   const topic = $('wTopic').value;
   const busy = thinking($('wOut'), 'Claude is writing your questions');
   $('wGo').disabled = true; status('wStatus', '');
@@ -355,8 +359,9 @@ async function writeGo(e) {
   } catch (err) { status('wStatus', errMsg(err), err.code !== 'cancelled'); }
   finally { busy.done(); $('wGo').disabled = false; renderDrafts(); }
 }
-function persistDrafts() { store.set('drafts', S.drafts); store.set('idrafts', S.idrafts); }
+function persistDrafts() { store.set('drafts', S.drafts); store.set('idrafts', S.idrafts); store.set('fdrafts', S.fdrafts); }
 function renderDrafts() {
+  if (S.wMode === 'frq') return renderFDrafts();
   const out = $('wOut'); const busy = out.querySelector('.thinking');
   let n = 1;
   out.innerHTML = S.drafts.length ? S.drafts.map(g => { const h = groupHTML(g, 'draft', n); n += g.questions.length; return h; }).join('')
@@ -396,6 +401,7 @@ Reply with only JSON: {"question": {"stem":"...","choices":["...","...","...",".
 async function reviseBatch(e) {
   e.preventDefault();
   const request = str($('wMoreTxt').value); if (!request) return;
+  if (S.wMode === 'frq') { $('wMoreTxt').value = ''; return reviseFrqs(request); }
   const busy = thinking($('wOut'), 'Claude is revising your drafts');
   $('wMoreGo').disabled = true;
   try {
@@ -499,11 +505,15 @@ function bankGroups(filterFn) {
 }
 function setOut(s) { let table = null, charts = []; try { table = s.tableJson ? JSON.parse(s.tableJson) : null; } catch {} try { charts = s.chartsJson ? JSON.parse(s.chartsJson) : []; } catch {} return { title: s.title, text: s.text, table, charts }; }
 function computeUsed() {
-  S.usedBy = {};
-  for (const [id, a] of Object.entries(S.asm)) for (const q of a.items || []) (S.usedBy[q] = S.usedBy[q] || []).push({ id, title: a.title });
+  S.usedBy = {}; S.frqUsedBy = {};
+  for (const [id, a] of Object.entries(S.asm)) {
+    for (const q of a.items || []) (S.usedBy[q] = S.usedBy[q] || []).push({ id, title: a.title });
+    for (const f of a.frqs || []) (S.frqUsedBy[f] = S.frqUsedBy[f] || []).push({ id, title: a.title });
+  }
 }
 function renderBank() {
   if (S.editing && document.activeElement && document.activeElement.closest('#bOut .edit')) return;
+  if (S.bMode === 'frq') return renderBankF();
   computeUsed();
   const term = str($('bSearch').value).toLowerCase(), unit = $('bUnit').value, topic = $('bTopic').value, use = $('bUse').value, by = $('bBy').value;
   const match = q => (!unit || q.unit === unit) && (!topic || q.topic === topic) && (!by || q.by === by)
@@ -523,11 +533,13 @@ function renderBank() {
   const shown = groups.reduce((a, g) => a + g.questions.length, 0);
   $('bInfo').textContent = `${shown} of ${total} question${total === 1 ? '' : 's'}${S.bsel.size ? ` · ${S.bsel.size} selected` : ''}`;
   $('bAdd').disabled = !S.bsel.size || !S.canWrite;
+  bankSelects([...new Set(Object.values(S.q).map(q => q.by).filter(Boolean))]);
+}
+function bankSelects(ids) {
   const asms = Object.entries(S.asm).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
   const cur = $('bAsm').value;
   $('bAsm').innerHTML = asms.map(([id, a]) => `<option value="${esc(id)}">${esc(a.title)}</option>`).join('') + '<option value="__new">A new assessment</option>';
   if (cur && [...$('bAsm').options].some(o => o.value === cur)) $('bAsm').value = cur;
-  const ids = [...new Set(Object.values(S.q).map(q => q.by).filter(Boolean))];
   const bcur = $('bBy').value;
   $('bBy').innerHTML = '<option value="">Anyone</option>' + ids.map(id => `<option value="${esc(id)}">${esc(nameOf(id))}</option>`).join('');
   $('bBy').value = bcur;
@@ -566,6 +578,16 @@ async function bankClick(e) {
 }
 async function bankAdd() {
   let id = $('bAsm').value;
+  if (S.bMode === 'frq') {
+    const chosen = Object.keys(S.frq).filter(f => S.fsel.has(f)).sort((a, b) => (S.frq[a].at || 0) - (S.frq[b].at || 0));
+    try {
+      if (id === '__new') { const ref = S.db.collection('assessments').doc(); await ref.set({ title: 'New assessment, ' + fmtDate(Date.now()), instructions: '', items: [], frqs: chosen, perm: {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() }); id = ref.id; }
+      else { const fr = [...arr(S.asm[id].frqs)]; for (const f of chosen) if (!fr.includes(f)) fr.push(f); await S.db.doc('assessments/' + id).update({ frqs: fr, updated: Date.now() }); }
+      S.fsel.clear(); toast(`Added ${chosen.length} free-response question${chosen.length === 1 ? '' : 's'} to Section II.`);
+      S.curAsm = id; location.hash = 'assessments';
+    } catch (err) { toast('Couldn’t add: ' + (err.code || 'error')); }
+    return;
+  }
   const order = bankGroups(() => true).flatMap(g => g.questions.map(q => q.id)).reverse();
   const chosen = order.filter(q => S.bsel.has(q));
   // keep set questions together in their set order
@@ -686,7 +708,7 @@ function renderAsmList() {
   S.curAsm = null;
   $('aList').classList.remove('hide'); $('aDetail').classList.add('hide');
   const asms = Object.entries(S.asm).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
-  $('aItems').innerHTML = asms.length ? asms.map(([id, a]) => `<div class="item"><div class="grow"><b>${esc(a.title)}</b><div class="small muted">${(a.items || []).filter(q => S.q[q] && !S.q[q].deleted).length} questions · ${esc(nameOf(a.by))} · updated ${esc(fmtDate(a.updated))}</div></div><button type="button" class="pri" data-open="${esc(id)}">Open</button></div>`).join('')
+  $('aItems').innerHTML = asms.length ? asms.map(([id, a]) => `<div class="item"><div class="grow"><b>${esc(a.title)}</b><div class="small muted">${(a.items || []).filter(q => S.q[q] && !S.q[q].deleted).length} multiple choice${asmFrqs(a).length ? ` · ${asmFrqs(a).length} free response` : ''} · ${esc(nameOf(a.by))} · updated ${esc(fmtDate(a.updated))}</div></div><button type="button" class="pri" data-open="${esc(id)}">Open</button></div>`).join('')
     : '<div class="empty"><h3>No assessments yet</h3><p>Create one above, or select questions in the <a href="#bank">Bank</a> and choose <b>Add selected to assessment</b>.</p></div>';
   loadNames(asms.map(([, a]) => a.by));
 }
@@ -729,15 +751,19 @@ function renderAsm() {
   renderAsmBody(a);
 }
 function renderAsmBody(a) {
-  const groups = asmGroups(a);
+  const groups = asmGroups(a), frqs = asmFrqs(a);
   let n = 1;
-  $('aBody').innerHTML = groups.length ? groups.map((g, gi) => {
+  const secI = groups.map((g, gi) => {
     const start = n; n += g.questions.length;
     const qs = g.questions.map((q, qi) => `<div class="q"><div class="qhead"><span class="qnum">${start + qi}.</span><div class="stem">${esc(q.stem)}</div><button type="button" class="link danger" data-rm="${esc(q.id)}">Remove</button></div>
       <ol class="ch">${q.choices.map((c, i) => `<li class="${i === q.answer ? 'ok' : ''}">(${LET[i]}) ${esc(c)}${i === q.answer ? ' ✓' : ''}</li>`).join('')}</ol>${chipsHTML({ ...q, suggested: false }, 'asm')}</div>`).join('');
     const mv = `<div class="row" style="justify-content:flex-end;padding:8px 12px 0"><button type="button" class="link fit" data-mv="${gi}:-1" ${gi ? '' : 'disabled'}>Move up</button><button type="button" class="link fit" data-mv="${gi}:1" ${gi < groups.length - 1 ? '' : 'disabled'}>Move down</button></div>`;
     return `<article class="group">${mv}${g.set ? `<div class="scen"><h3>${esc(g.set.title || 'Scenario')}</h3><div class="muted small">Questions ${start}–${n - 1} refer to the following.</div><div class="txt">${esc(g.set.text)}</div>${figsHTML(g.set)}</div>` : ''}${qs}</article>`;
-  }).join('') : '<div class="empty"><h3>No questions on this assessment yet</h3><p>Go to the <a href="#bank">Bank</a>, select questions, choose this assessment, and select <b>Add selected to assessment</b>.</p></div>';
+  }).join('');
+  const secII = frqs.map((f, i) => frqHTML(f, 'asm', i + 1, { first: !i, last: i === frqs.length - 1 })).join('');
+  $('aBody').innerHTML = !groups.length && !frqs.length ? '<div class="empty"><h3>No questions on this assessment yet</h3><p>Go to the <a href="#bank">Bank</a>, select multiple-choice or free-response questions, choose this assessment, and select <b>Add selected to assessment</b>.</p></div>'
+    : (frqs.length && groups.length ? `<div class="sechead">Section I: Multiple Choice <span class="muted small" style="font-family:var(--sans);font-weight:400">${groups.reduce((x, g) => x + g.questions.length, 0)} questions</span></div>` : '') + secI
+      + (frqs.length ? `<div class="sechead" style="margin-top:22px">Section II: Free Response <span class="muted small" style="font-family:var(--sans);font-weight:400">${frqs.length} question${frqs.length > 1 ? 's' : ''} · ${frqs.reduce((x, f) => x + frqPoints(f), 0)} points</span></div>` + secII : '');
 }
 const letterRef = /\b(both|neither|all|none)\b.*\b(above|[A-D])\b|\b[A-D] and [A-D]\b/i;
 function shuffleArr(x) { for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; }
@@ -748,6 +774,11 @@ async function asmClick(e) {
   const ref = S.db.doc('assessments/' + id);
   try {
     if (t.dataset.rm) { await ref.update({ items: a.items.filter(x => x !== t.dataset.rm), updated: Date.now() }); }
+    else if (t.dataset.frm) { await ref.update({ frqs: arr(a.frqs).filter(x => x !== t.dataset.frm), updated: Date.now() }); }
+    else if (t.dataset.fmv) {
+      const [fid, d] = t.dataset.fmv.split(':'); const fr = asmFrqs(a).map(f => f.id); const i = fr.indexOf(fid), j = i + +d;
+      if (i >= 0 && j >= 0 && j < fr.length) { [fr[i], fr[j]] = [fr[j], fr[i]]; await ref.update({ frqs: fr, updated: Date.now() }); }
+    }
     else if (t.dataset.mv) {
       const [gi, d] = t.dataset.mv.split(':').map(Number);
       const groups = asmGroups(a); const g = groups.splice(gi, 1)[0]; groups.splice(gi + d, 0, g);
@@ -766,7 +797,7 @@ async function asmClick(e) {
     else if (t.dataset.x === 'unshuffle') { await ref.update({ items: a.orig.filter(x => a.items.includes(x)).concat(a.items.filter(x => !a.orig.includes(x))), perm: {}, orig: null, updated: Date.now() }); }
     else if (t.dataset.x === 'copy') {
       const r2 = S.db.collection('assessments').doc();
-      await r2.set({ title: a.title + ' (copy)', instructions: a.instructions || '', items: a.items || [], perm: a.perm || {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() });
+      await r2.set({ title: a.title + ' (copy)', instructions: a.instructions || '', items: a.items || [], frqs: a.frqs || [], perm: a.perm || {}, orig: null, by: S.me || '', at: Date.now(), updated: Date.now() });
       S.curAsm = r2.id; toast('Copied. Shuffle the copy to make a Form B.');
     }
     else if (t.dataset.x === 'delete') {
@@ -805,13 +836,19 @@ async function docxKit() {
   };
   return { D, P, table, doc, chart, blob: d => D.Packer.toBlob(d) };
 }
+async function frqFigs(K, f, out) {
+  if (f.text) for (const para of f.text.split(/\n\s*\n/)) out.push(K.P(para, { keep: true }));
+  if (f.table) { if (f.table.title) out.push(K.P(f.table.title, { bold: true, center: true, keep: true, after: 60 })); out.push(K.table(f.table.columns, f.table.rows)); out.push(K.P('', { after: 120 })); }
+  for (const c of f.charts || []) { const im = await K.chart(c); if (im) out.push(im); }
+}
 async function asmDocx(a, mode) {
   const K = await docxKit(); const { P, table } = K;
-  const groups = asmGroups(a); const out = [];
+  const groups = asmGroups(a), frqs = asmFrqs(a); const out = [];
   if (mode !== 'key') {
     out.push(P(a.title, { bold: true, size: 30, center: true, after: 160 }));
     out.push(P('Name: ______________________________     Date: ____________     Block: ______', { after: 200 }));
     if (a.instructions) out.push(P(a.instructions, { italic: true, after: 240 }));
+    if (frqs.length && groups.length) out.push(P('Section I: Multiple Choice', { bold: true, size: 26, after: 120 }));
     let n = 1;
     for (const g of groups) {
       if (g.set) {
@@ -826,15 +863,45 @@ async function asmDocx(a, mode) {
         n++;
       }
     }
+    if (frqs.length) {
+      out.push(P('Section II: Free Response', { bold: true, size: 26, after: 80, pageBreak: groups.length > 0 }));
+      out.push(P('Directions: Respond to all parts of each question. Use complete sentences, and use data from the scenario where a part asks for it.', { italic: true, after: 200 }));
+      for (let i = 0; i < frqs.length; i++) {
+        const f = frqs[i];
+        out.push(P(`Question ${i + 1}: ${(FRQ_TYPES[f.type] || FRQ_TYPES.q3).name} (${frqPoints(f)} points)`, { bold: true, before: i ? 360 : 120, keep: true, pageBreak: i > 0 }));
+        await frqFigs(K, f, out);
+        if (f.leadin) out.push(P(f.leadin, { before: 120 }));
+        out.push(P(`Respond to parts ${partsList(f)}.`, { bold: true, keep: true }));
+        for (const p of f.parts) {
+          out.push(P(`(${p.label})\t${p.prompt}`, { indent: 440, hang: 440, before: 160, keep: true }));
+          for (let l = 0; l < p.lines; l++) out.push(P('', { line: true, before: 300, after: 0, keep: l < p.lines - 1 }));
+        }
+      }
+    }
   }
   if (mode !== 'student') {
     out.push(P(`${a.title}: Answer key`, { bold: true, size: 30, center: true, after: 200, pageBreak: mode === 'both' }));
+    if (groups.length) {
     const rows = []; let n = 1;
     for (const g of groups) for (const q of g.questions) { rows.push([String(n), LET[q.answer], (q.lo || []).join(', '), (q.ek || []).join(', '), q.skill || '']); n++; }
     out.push(table(['#', 'Answer', 'Learning objective', 'Essential knowledge', 'Skill'], rows));
     out.push(P('Explanations', { bold: true, before: 280 }));
     n = 1;
     for (const g of groups) for (const q of g.questions) { if (q.explanation) out.push(P(`${n}. (${LET[q.answer]}) ${q.explanation}`, { indent: 440, hang: 440, after: 80 })); n++; }
+    }
+    for (let i = 0; i < frqs.length; i++) {
+      const f = frqs[i];
+      out.push(P(`Scoring Guidelines for Question ${i + 1}: ${(FRQ_TYPES[f.type] || FRQ_TYPES.q3).name} (${frqPoints(f)} points)`, { bold: true, size: 26, before: 200, pageBreak: i > 0 || groups.length > 0 }));
+      const codes = [...f.lo, ...f.skills.map(s => 'Skill ' + s)].join(', ');
+      if (codes) out.push(P(codes, { italic: true, size: 20, after: 160 }));
+      for (const p of f.parts) {
+        out.push(P(`(${p.label}) ${p.prompt}`, { bold: true, before: 200, keep: true }));
+        out.push(P(`${p.points} point${p.points > 1 ? 's' : ''}`, { italic: true, keep: true, after: 80 }));
+        if (p.examples.length) { out.push(P('Examples that earn this point include the following:', { keep: true, after: 60 })); for (const x of p.examples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
+        if (p.nonexamples.length) { out.push(P('Examples that do not earn this point:', { before: 80, keep: true, after: 60 })); for (const x of p.nonexamples) out.push(P('•\t' + x, { indent: 720, hang: 360, after: 60 })); }
+        if (p.notes) out.push(P('Scoring notes: ' + p.notes, { before: 80, italic: true }));
+      }
+    }
   }
   return K.blob(K.doc(out));
 }
@@ -1071,24 +1138,289 @@ async function wsDocx(d) {
   return K.blob(K.doc(out));
 }
 
+/* ---------- FREE RESPONSE ---------- */
+const FRQ_TYPES = {
+  q2: { name: 'Personal Finance', num: 2, sample: 'frq_q2', desc: `Question 2: Personal Finance (3 points; about 12–13 minutes). A scenario describes a fictional individual's or household's financial situation, including quantitative data (for example assets and liabilities, income, expenses, debts, or savings, shown in a table or chart) and their goals. It assesses students' ability to interpret the data and explain how the individual or household could achieve their financial goals. Skill categories 1 and 3. Typical parts: (A) identify something from the data, often requiring a calculation such as a difference, total, or net worth; (B) describe a financial challenge or opportunity shown in the scenario; (C) explain how a specific action could help achieve one of their goals. A lead-in casts the student as a financial advisor.` },
+  q3: { name: 'Business Concept Application', num: 3, sample: 'frq_q3', desc: `Question 3: Business Concept Application (3 points; about 12–13 minutes). A scenario describes a fictional business that is gathering evidence to inform strategic planning, usually with one or two figures (charts or tables). It assesses students' ability to interpret business data and explain how the business could achieve its goals. Skill category 1. Typical parts: (A) describe a concept, method, or factor shown in the scenario; (B) describe a finding revealed by the data; (C) explain how the business could use a finding to achieve a business goal.` }
+};
+const VERB_LINES = { identify: 4, calculate: 5, describe: 6, compare: 8, explain: 8, recommend: 8, pitch: 8 };
+function linesFor(prompt, verb) { const v = (str(verb) || str(prompt).replace(/^using[^,]*,\s*/i, '').split(/\s+/)[0] || '').toLowerCase().replace(/[^a-z]/g, ''); return VERB_LINES[v] || 6; }
+function normFrq(f, fallbackTopic, type) {
+  if (!f) return null;
+  const parts = arr(f.parts).map((p, i) => p && str(p.prompt) ? {
+    label: LET[i], prompt: str(p.prompt).replace(/^\(?[A-H]\)\s*/, ''), verb: str(p.verb),
+    points: Math.max(1, Math.min(4, parseInt(p.points) || 1)),
+    lines: Math.max(1, Math.min(20, parseInt(p.lines) || linesFor(p.prompt, p.verb))),
+    examples: arr(p.examples).map(str).filter(Boolean), nonexamples: arr(p.nonexamples).map(str).filter(Boolean), notes: str(p.notes),
+    calc: p.calc && p.calc.expression ? { expression: String(p.calc.expression) } : null
+  } : null).filter(Boolean);
+  if (!parts.length) return null;
+  const lo = [...new Set(arr(f.lo).map(codeOf).filter(c => S.lo[c]))];
+  const ek = [...new Set(arr(f.ek).map(codeOf).filter(c => S.ek[c]))];
+  for (const e of ek) if (!lo.includes(S.ek[e].lo)) lo.push(S.ek[e].lo);
+  const topic = (lo[0] && S.lo[lo[0]].topic) || fallbackTopic || '';
+  return {
+    key: uid(), type: FRQ_TYPES[f.type] ? f.type : (type || 'q3'), title: str(f.title), text: str(f.text), table: normTable(f.table),
+    charts: arr(f.charts).map(BBCharts.norm).filter(Boolean).slice(0, 3), leadin: str(f.leadin), parts, lo, ek,
+    skills: [...new Set(arr(f.skills).map(s => (str(s).match(/[1-5]\.[A-D]/) || [''])[0]).filter(Boolean))],
+    topic, unit: topic ? topic.split('.')[0] : '', sel: true
+  };
+}
+const frqPoints = f => f.parts.reduce((a, p) => a + (p.points || 1), 0);
+const partsList = f => f.parts.map(p => p.label).join(', ').replace(/, ([^,]*)$/, f.parts.length > 2 ? ', and $1' : ' and $1');
+function partCheck(p) {
+  if (!p.calc) return null;
+  let v; try { v = Math.abs(evalExpr(p.calc.expression)); } catch { return { s: 'warn', t: 'Couldn’t read the calculation' }; }
+  const ok = p.examples.some(ex => nums(ex).some(n => near(v, n) || near(v * 100, n)));
+  return ok ? { s: 'ok', t: `Math checked: ${fmtN(v)}` } : { s: 'bad', t: `Math gives ${fmtN(v)}, which isn’t in the scoring examples` };
+}
+function frqFromDb(id, d) {
+  let table = null, charts = [];
+  try { table = d.tableJson ? JSON.parse(d.tableJson) : null; } catch {}
+  try { charts = d.chartsJson ? JSON.parse(d.chartsJson) : []; } catch {}
+  return { ...d, id, key: id, table, charts, parts: arr(d.parts).map(p => ({ ...p, examples: arr(p.examples), nonexamples: arr(p.nonexamples) })), lo: arr(d.lo), ek: arr(d.ek), skills: arr(d.skills) };
+}
+function frqToDb(f) {
+  return { type: f.type, title: f.title || '', text: f.text || '', tableJson: f.table ? JSON.stringify(f.table) : '', chartsJson: (f.charts || []).length ? JSON.stringify(f.charts) : '', leadin: f.leadin || '',
+    parts: f.parts.map(p => ({ label: p.label, prompt: p.prompt, verb: p.verb || '', points: p.points || 1, lines: p.lines || 6, examples: p.examples || [], nonexamples: p.nonexamples || [], notes: p.notes || '', calc: p.calc || null })),
+    lo: f.lo || [], ek: f.ek || [], skills: f.skills || [], topic: f.topic || '', unit: f.unit || '' };
+}
+const plainFrq = f => ({ type: f.type, title: f.title, text: f.text, table: f.table, charts: f.charts, leadin: f.leadin, parts: f.parts.map(p => ({ label: p.label, verb: p.verb, prompt: p.prompt, points: p.points, examples: p.examples, nonexamples: p.nonexamples, notes: p.notes, calc: p.calc })), lo: f.lo, ek: f.ek, skills: f.skills });
+
+function frqChips(f, ctx) {
+  const c = [];
+  for (const l of f.lo || []) c.push(`<span class="chip" title="${esc(S.lo[l] ? S.lo[l].text : '')}">${esc(l)}</span>`);
+  for (const e of f.ek || []) c.push(`<span class="chip grey" title="${esc(S.ek[e] ? S.ek[e].text : '')}">${esc(e)}</span>`);
+  for (const s of f.skills || []) c.push(`<span class="chip grey">Skill ${esc(s)}</span>`);
+  if (ctx === 'bank') {
+    const used = S.frqUsedBy[f.id] || [];
+    if (used.length) c.push(`<span class="chip ok">On ${used.map(a => esc(a.title)).join(', ')}</span>`);
+    c.push(`<span class="chip grey">${esc(nameOf(f.by))}, ${esc(fmtDate(f.at))}</span>`);
+  }
+  return `<div class="chips" style="padding:0">${c.join('')}</div>`;
+}
+function frqHTML(f, ctx, num, pos) {
+  const k = f.key, T = FRQ_TYPES[f.type] || FRQ_TYPES.q3;
+  if (S.editing === 'f:' + k) return `<article class="group">${frqEditorHTML(f, k)}</article>`;
+  const sel = ctx === 'bank' ? S.fsel.has(f.id) : !!f.sel;
+  const pts = frqPoints(f);
+  return `<article class="group"><div class="scen">
+    <div class="qhead">${ctx !== 'asm' ? `<input type="checkbox" data-act="fsel" data-k="${esc(k)}" ${sel ? 'checked' : ''} aria-label="Select this free-response question">` : ''}<h3 style="flex:1">Question ${num || T.num}: ${esc(T.name)} <span class="muted small" style="font-family:var(--sans);font-weight:400">${pts} point${pts > 1 ? 's' : ''}${f.title ? ' · ' + esc(f.title) : ''}</span></h3>
+    ${ctx === 'asm' ? `<button type="button" class="link fit" data-fmv="${esc(f.id)}:-1" ${pos && pos.first ? 'disabled' : ''}>Move up</button><button type="button" class="link fit" data-fmv="${esc(f.id)}:1" ${pos && pos.last ? 'disabled' : ''}>Move down</button><button type="button" class="link danger fit" data-frm="${esc(f.id)}">Remove</button>` : ''}</div>
+    ${f.text ? `<div class="txt">${esc(f.text)}</div>` : ''}${figsHTML(f)}</div>
+    <div class="q">${f.leadin ? `<div class="stem">${esc(f.leadin)}</div>` : ''}
+      <div><b>Respond to parts ${esc(partsList(f))}.</b></div>
+      ${f.parts.map(p => { const m = partCheck(p); return `<div class="fpart"><div class="qhead"><span class="qnum">(${esc(p.label)})</span><div class="stem">${esc(p.prompt)}</div></div><div class="chips"><span class="chip grey">${p.points} point${p.points > 1 ? 's' : ''} · ${p.lines} answer lines</span>${m ? `<span class="chip ${m.s}">${esc(m.t)}</span>` : ''}</div></div>`; }).join('')}
+      <details class="guide"><summary>Scoring guidelines</summary>${f.parts.map(p => `<div class="gpart"><div><b>(${esc(p.label)}) ${esc(p.prompt)}</b> <span class="muted small">${p.points} point${p.points > 1 ? 's' : ''}</span></div>
+        ${p.examples.length ? `<div class="small muted">Examples that earn this point include the following:</div><ul class="ok">${p.examples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${p.nonexamples.length ? `<div class="small muted">Examples that do not earn this point:</div><ul class="no">${p.nonexamples.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${p.notes ? `<div class="small"><b>Scoring notes:</b> ${esc(p.notes)}</div>` : ''}</div>`).join('')}</details>
+      ${frqChips(f, ctx)}
+      ${ctx !== 'asm' ? `<div class="acts" style="padding:0"><button type="button" class="link" data-act="fedit" data-k="${esc(k)}">Edit</button>${ctx === 'draft' ? `<button type="button" class="link" data-act="frev" data-k="${esc(k)}">Ask Claude to revise</button>` : ''}<button type="button" class="link danger" data-act="fdel" data-k="${esc(k)}">${ctx === 'bank' ? 'Delete' : 'Discard'}</button></div>` : ''}
+      ${S.revising === 'f:' + k ? `<form class="edit" data-act="frevform" data-k="${esc(k)}"><label>What should change?<textarea id="r_txt" placeholder="e.g. Make part (A) require a calculation. Add a pie chart of market share. Add more examples for part (C)."></textarea></label><div class="row"><button class="pri fit" type="submit">Revise</button><button class="fit" type="button" data-act="fcancel">Cancel</button></div></form>` : ''}
+    </div></article>`;
+}
+function frqEditorHTML(f, k) {
+  return `<div class="edit" data-k="${esc(k)}">${scenFieldsHTML(f)}
+    <label>Lead-in <span class="muted">(e.g. "Audrey has come to you, a financial advisor, for guidance.")</span><textarea id="f_lead" style="min-height:60px">${esc(f.leadin)}</textarea></label>
+    ${f.parts.map((p, i) => `<details class="cbox" open><summary>Part (${esc(p.label)})</summary>
+      <label>Prompt<textarea id="f_p${i}" style="min-height:60px">${esc(p.prompt)}</textarea></label>
+      <div class="row"><label>Points<input id="f_pts${i}" type="number" min="1" max="4" value="${p.points}"></label><label>Answer lines<input id="f_ln${i}" type="number" min="1" max="20" value="${p.lines}"></label><label>Calculation check<input id="f_calc${i}" value="${esc(p.calc ? p.calc.expression : '')}" placeholder="optional, e.g. 87500-39300"></label></div>
+      <label>Examples that earn the point <span class="muted">(one per line)</span><textarea id="f_ex${i}">${esc(p.examples.join('\n'))}</textarea></label>
+      <label>Examples that don’t earn it <span class="muted">(one per line)</span><textarea id="f_nx${i}">${esc(p.nonexamples.join('\n'))}</textarea></label>
+      <label>Scoring notes<textarea id="f_nt${i}" style="min-height:60px">${esc(p.notes)}</textarea></label>
+      <p class="small muted" style="margin:0">Clear the prompt to remove this part.</p></details>`).join('')}
+    <div class="row"><label>Learning objectives<input id="e_lo" value="${esc((f.lo || []).join(', '))}"></label><label>Essential knowledge<input id="e_ek" value="${esc((f.ek || []).join(', '))}"></label><label>Skills<input id="f_sk" value="${esc((f.skills || []).join(', '))}"></label></div>
+    <div class="row"><button type="button" class="pri fit" data-act="fsave" data-k="${esc(k)}">Save changes</button><button type="button" class="fit" data-act="fcancel">Cancel</button></div>
+  </div>`;
+}
+function readFrqEditor(f) {
+  const sc = readSetEditor();
+  const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
+  const parts = f.parts.map((p, i) => ({ ...p, prompt: str($('f_p' + i).value), points: Math.max(1, Math.min(4, +$('f_pts' + i).value || 1)), lines: Math.max(1, Math.min(20, +$('f_ln' + i).value || 6)),
+    calc: str($('f_calc' + i).value) ? { expression: str($('f_calc' + i).value) } : null, examples: lines($('f_ex' + i).value), nonexamples: lines($('f_nx' + i).value), notes: str($('f_nt' + i).value) }))
+    .filter(p => p.prompt).map((p, i) => ({ ...p, label: LET[i] }));
+  const codes = v => v.split(/[,\s]+/).map(codeOf).filter(Boolean);
+  const lo = codes($('e_lo').value).filter(c => S.lo[c]), ek = codes($('e_ek').value).filter(c => S.ek[c]);
+  const topic = (lo[0] && S.lo[lo[0]].topic) || f.topic;
+  return { ...f, ...sc, leadin: str($('f_lead').value), parts: parts.length ? parts : f.parts, lo, ek,
+    skills: ($('f_sk').value.match(/[1-5]\.[A-D]/g) || []), topic, unit: topic ? topic.split('.')[0] : f.unit };
+}
+
+const FRQ_SHAPE = `{"frqs":[{"type":"q2","title":"short title","text":"scenario","table":{"title":"...","columns":["..."],"rows":[["..."]]} or null,"charts":[CHART] or [],"leadin":"Audrey has come to you, a financial advisor, for guidance regarding her financial situation.","parts":[{"label":"A","verb":"Identify","prompt":"Using data from the scenario, identify ...","points":1,"examples":["..."],"nonexamples":["... — why it does not earn the point"],"notes":"...","calc":{"expression":"87500-39300"} or null}],"lo":["3.1.A"],"ek":["3.1.A.2"],"skills":["1.B","3.A"]}]}`.replace('[CHART]', CHART_EX);
+const FRQ_RULES = `RULES
+- Each FRQ has exactly three parts, (A), (B), (C), each worth 1 point, using the CED task verbs. Parts must be answerable from the scenario plus course content, and build from (A) to (C).
+- Scoring guidelines follow the official sample: for each part, "examples" are 3–5 different responses that earn the point, written the way real students would (some brief, some fuller); "nonexamples" are 2–3 plausible responses that do NOT earn the point, each ending with " — " and the reason; "notes" says what a response must include (for example, that it must use data from the scenario).
+- If a part needs arithmetic, set its "calc" to {"expression": "..."} using only numbers, + - * / ^ and parentheses, evaluating to the correct number, and include that number in at least one example. Otherwise "calc": null. Check every number twice.
+- Use fictional people and businesses, realistic U.S. numbers, and the CED's vocabulary. Tag "lo" and "ek" with the CED codes the FRQ assesses (prefer the ones listed above) and "skills" with skill codes.
+${RULES.split('\n').filter(l => l.includes('"table"') || l.includes('"charts"')).join('\n').replace(/A set's/g, "An FRQ's")}`;
+function frqPrompt() {
+  const t = S.topic[$('wTopic').value], type = $('wType').value, T = FRQ_TYPES[type];
+  const los = [...$('wLos').querySelectorAll('input:checked')].map(i => i.value);
+  const n = +$('wFCount').value, data = $('wData').value, extra = str($('wExtra').value);
+  const dataTxt = { table: ' and a data table', chart: ' and one or two charts (bar, line, or pie; whatever fits the data)', both: ' and a chart plus a data table', text: ' (text only; put any numbers in the text)' }[data] || ' and the data it needs as a table or chart';
+  const existing = Object.values(S.frq).filter(f => !f.deleted && f.topic === t.id).slice(0, 20).map(f => '- ' + (f.title || '') + ': ' + str(f.text).slice(0, 120)).join('\n');
+  return `You write free-response questions (FRQs) for teachers of AP Business with Personal Finance (College Board).
+
+FRQ TYPE: ${T.desc}
+
+COURSE CONTENT TO ASSESS: Unit ${t.unit}, Topic ${t.id} ${t.name}
+${los.map(c => { const l = S.lo[c]; return `${l.code} ${l.text}\n` + l.eks.map(e => `  ${e.code} ${e.text}`).join('\n'); }).join('\n')}
+(You may also draw on closely related CED content when this FRQ type needs it.)
+
+SKILLS: ${S.fw.skills.map(s => s[0] + ' ' + s[1]).join(' | ')}
+
+${S.fw.frq_verbs}
+
+OFFICIAL SAMPLE OF THIS TYPE WITH ITS SCORING GUIDELINES (its figure was an image and is missing here):
+${S.fw[T.sample]}
+
+TASK: Write ${n} NEW FRQ${n > 1 ? 's' : ''} of this type ("type": "${type}"). Each has a scenario of 150–280 words${dataTxt}, a one-sentence lead-in, and parts (A), (B), (C). Difficulty: ${$('wDiff').value}.
+${extra ? 'TEACHER REQUEST: ' + extra : ''}
+${existing ? 'Don’t repeat these FRQs already in the bank:\n' + existing : ''}
+
+${FRQ_RULES}
+
+Reply with only JSON in this shape:
+${FRQ_SHAPE}`;
+}
+async function writeFrqGo() {
+  const topic = $('wTopic').value, type = $('wType').value;
+  const busy = thinking($('wOut'), 'Claude is writing your free-response question');
+  $('wGo').disabled = true; status('wStatus', '');
+  try {
+    const r = await ask(frqPrompt(), { signal: busy.signal, tier: $('wDeep').checked ? 'complex' : undefined });
+    const items = arr(r && r.frqs).map(f => normFrq(f, topic, type)).filter(Boolean);
+    if (!items.length) throw { code: 'invalid_json' };
+    S.fdrafts = [...items, ...S.fdrafts]; persistDrafts();
+    status('wStatus', `Drafted ${items.length} free-response question${items.length > 1 ? 's' : ''}. Open “Scoring guidelines” to check the examples.`);
+  } catch (err) { status('wStatus', errMsg(err), err.code !== 'cancelled'); }
+  finally { busy.done(); $('wGo').disabled = false; renderDrafts(); }
+}
+function renderFDrafts() {
+  const out = $('wOut'); const busy = out.querySelector('.thinking');
+  out.innerHTML = S.fdrafts.length ? S.fdrafts.map(f => frqHTML(f, 'draft')).join('')
+    : `<div class="empty"><h3>No free-response drafts yet</h3><p>Choose an FRQ type and a topic, then select <b>Write free-response question</b>. Each one comes with scoring guidelines in the College Board format.</p></div>`;
+  if (busy) out.prepend(busy);
+  const sel = S.fdrafts.filter(f => f.sel).length;
+  $('wInfo').textContent = S.fdrafts.length ? `${S.fdrafts.length} FRQ draft${S.fdrafts.length > 1 ? 's' : ''} · ${sel} selected` : 'Drafts appear here.';
+  $('wSave').disabled = !sel || !S.db || !S.canWrite;
+  $('wMore').classList.toggle('hide', !S.fdrafts.length);
+}
+async function reviseFrqs(request, onlyKey) {
+  const list = onlyKey ? S.fdrafts.filter(f => f.key === onlyKey) : S.fdrafts;
+  const topics = [...new Set(list.map(f => f.topic))].filter(t => S.topic[t]);
+  const prompt = `You revise AP Business with Personal Finance free-response questions (FRQs) for a teacher. Current FRQ${list.length > 1 ? 's, in order' : ''}:
+${JSON.stringify({ frqs: list.map(plainFrq) })}
+
+FRQ TYPES: ${list.map(f => f.type).filter((v, i, a) => a.indexOf(v) === i).map(t => FRQ_TYPES[t].desc).join('\n')}
+LEARNING OBJECTIVES AVAILABLE:
+${topics.flatMap(t => S.topic[t].los).map(l => `${l.code} ${l.text}\n` + l.eks.map(e => `  ${e.code} ${e.text}`).join('\n')).join('\n')}
+
+TEACHER'S REQUEST: ${request}
+Apply the request and return ${list.length > 1 ? 'ALL the FRQs (changed and unchanged) in the same order' : 'the whole revised FRQ'}.
+
+${FRQ_RULES}
+
+Reply with only JSON in this shape:
+${FRQ_SHAPE}`;
+  S.revising = null; renderDrafts();
+  const busy = thinking($('wOut'), 'Claude is revising');
+  try {
+    const r = await ask(prompt, { signal: busy.signal });
+    const items = arr(r && r.frqs).map((f, i) => normFrq(f, list[i] ? list[i].topic : '', list[i] ? list[i].type : 'q3')).filter(Boolean);
+    if (!items.length) throw { code: 'invalid_json' };
+    if (onlyKey) { const i = S.fdrafts.findIndex(f => f.key === onlyKey); items[0].key = onlyKey; S.fdrafts[i] = items[0]; }
+    else S.fdrafts = items;
+    persistDrafts(); status('wStatus', 'Revised.');
+  } catch (err) { status('wStatus', errMsg(err), err.code !== 'cancelled'); }
+  finally { busy.done(); renderDrafts(); }
+}
+async function saveFrqs() {
+  $('wSave').disabled = true;
+  try {
+    const sel = S.fdrafts.filter(f => f.sel);
+    for (const f of sel) await S.db.collection('frqs').doc().set({ ...frqToDb(f), by: S.me || '', at: Date.now(), updated: Date.now(), deleted: false });
+    S.fdrafts = S.fdrafts.filter(f => !f.sel); persistDrafts();
+    toast(`Saved ${sel.length} free-response question${sel.length === 1 ? '' : 's'} to the bank.`);
+  } catch (err) { toast(err && err.code === 'quota_exceeded' ? 'The shared database is full. Delete old items, then try again.' : 'Couldn’t save: ' + ((err && (err.message || err.code)) || 'unknown error')); }
+  finally { renderDrafts(); }
+}
+function frqClicks(ctx) {
+  return async e => {
+    const b = e.target.closest('[data-act]'); if (!b || !/^f/.test(b.dataset.act) || b.tagName === 'FORM') return;
+    const act = b.dataset.act, k = b.dataset.k;
+    const get = () => ctx === 'draft' ? S.fdrafts.find(f => f.key === k) : (S.frq[k] && frqFromDb(k, S.frq[k]));
+    const rer = () => ctx === 'draft' ? renderDrafts() : renderBank();
+    if (act === 'fsel') { if (ctx === 'draft') { const f = get(); if (f) f.sel = b.checked; persistDrafts(); } else b.checked ? S.fsel.add(k) : S.fsel.delete(k); rer(); }
+    else if (act === 'fedit') { S.editing = 'f:' + k; S.revising = null; rer(); }
+    else if (act === 'fcancel') { S.editing = null; S.revising = null; rer(); }
+    else if (act === 'fsave') {
+      const f = get(); if (!f) return; const n = readFrqEditor(f);
+      if (ctx === 'draft') { S.fdrafts[S.fdrafts.indexOf(f)] = n; persistDrafts(); }
+      else { try { await S.db.doc('frqs/' + k).update({ ...frqToDb(n), updated: Date.now() }); toast('Saved.'); } catch (err) { toast('Couldn’t save: ' + (err.code || 'error')); return; } }
+      S.editing = null; rer();
+    }
+    else if (act === 'frev') { S.revising = 'f:' + k; S.editing = null; rer(); const t = $('r_txt'); if (t) t.focus(); }
+    else if (act === 'fdel') {
+      if (ctx === 'draft') { const f = get(); S.fdrafts.splice(S.fdrafts.indexOf(f), 1); persistDrafts(); rer(); }
+      else { try { await S.db.doc('frqs/' + k).update({ deleted: true, deletedAt: Date.now() }); S.fsel.delete(k); toast('Deleted. Restore it from the Course tab if you change your mind.'); } catch (err) { toast('Couldn’t delete: ' + (err.code || 'error')); } }
+    }
+  };
+}
+function renderBankF() {
+  computeUsed();
+  const term = str($('bSearch').value).toLowerCase(), unit = $('bUnit').value, topic = $('bTopic').value, use = $('bUse').value, by = $('bBy').value;
+  const all = Object.entries(S.frq).filter(([, f]) => !f.deleted).map(([id, f]) => frqFromDb(id, f));
+  const list = all.filter(f => (!unit || f.unit === unit) && (!topic || f.topic === topic) && (!by || f.by === by)
+    && (!use || (use === 'used') === !!(S.frqUsedBy[f.id] || []).length)
+    && (!term || [f.title, f.text, f.leadin, ...f.parts.flatMap(p => [p.prompt, ...p.examples]), ...f.lo, ...f.ek].join(' ').toLowerCase().includes(term)))
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+  $('bOut').innerHTML = !S.ready.frq && S.db ? '<div class="thinking"><span class="dots"></span>Loading the shared bank…</div>'
+    : list.length ? list.map(f => frqHTML(f, 'bank')).join('')
+    : all.length ? '<div class="empty"><h3>No free-response questions match</h3><p>Try clearing a filter.</p></div>'
+    : '<div class="empty"><h3>No free-response questions yet</h3><p>On the <a href="#write">Write</a> tab, choose <b>Free response</b>.</p></div>';
+  $('bInfo').textContent = `${list.length} of ${all.length} free-response question${all.length === 1 ? '' : 's'}${S.fsel.size ? ` · ${S.fsel.size} selected` : ''}`;
+  $('bAdd').disabled = !S.fsel.size || !S.canWrite;
+  bankSelects([...new Set(all.map(f => f.by).filter(Boolean))]);
+}
+function bMode(m) {
+  S.bMode = m; store.set('bmode', m); S.editing = null;
+  $('bModeM').setAttribute('aria-pressed', m !== 'frq'); $('bModeF').setAttribute('aria-pressed', m === 'frq');
+  renderBank();
+}
+function wMode(m) {
+  S.wMode = m; store.set('wmode', m); S.editing = null; S.revising = null;
+  $('wModeM').setAttribute('aria-pressed', m !== 'frq'); $('wModeF').setAttribute('aria-pressed', m === 'frq');
+  document.querySelectorAll('#wForm .mcq').forEach(e => e.classList.toggle('hide', m === 'frq'));
+  document.querySelectorAll('#wForm .frq').forEach(e => e.classList.toggle('hide', m !== 'frq'));
+  $('wGo').textContent = m === 'frq' ? 'Write free-response question' : 'Write questions';
+  $('wMoreTxt').placeholder = m === 'frq' ? 'e.g. Make part (C) harder. Use a pie chart instead of the table. Add a nonexample for part (B).' : 'e.g. Make choice D in question 2 more plausible. Replace question 3 with one about penetration pricing.';
+  renderDrafts();
+}
+function asmFrqs(a) { return arr(a.frqs).filter(id => S.frq[id] && !S.frq[id].deleted).map(id => frqFromDb(id, S.frq[id])); }
+
 /* ---------- COURSE ---------- */
 function renderCourse() {
   const live = Object.values(S.q).filter(q => !q.deleted);
-  const byT = {}, loHit = {};
+  const byT = {}, loHit = {}, frT = {};
   for (const q of live) { byT[q.topic] = (byT[q.topic] || 0) + 1; for (const l of q.lo || []) loHit[l] = 1; }
+  for (const f of Object.values(S.frq).filter(f => !f.deleted)) { frT[f.topic] = (frT[f.topic] || 0) + 1; for (const l of f.lo || []) loHit[l] = 1; }
   const max = Math.max(5, ...Object.values(byT));
   $('cTitle').textContent = live.length ? `${live.length} question${live.length === 1 ? '' : 's'} across ${Object.keys(byT).filter(t => S.topic[t]).length} of ${Object.keys(S.topic).length} topics` : 'Bank coverage by topic';
   $('cOut').innerHTML = S.fw.units.map(u => `<div class="unit"><h3>${esc(unitLabel(u))} <small>AP exam weight: ${esc(S.fw.weights[u.id])}</small></h3>
-    ${u.topics.map(t => { const c = byT[t.id] || 0, lc = t.los.filter(l => loHit[l.code]).length; return `<div class="trow"><span class="tn">${t.id}</span><span>${esc(t.name)}</span><span class="meter"><i style="width:${Math.round(c / max * 100)}%"></i></span><span class="row" style="flex-wrap:nowrap;gap:6px"><span class="cnt">${c} Q · ${lc}/${t.los.length} LO</span><button type="button" class="link fit" data-wt="${t.id}">Write</button></span></div>`; }).join('')}</div>`).join('');
-  const del = Object.entries(S.q).filter(([, q]) => q.deleted).sort((a, b) => (b[1].deletedAt || 0) - (a[1].deletedAt || 0)).slice(0, 25);
-  $('cDeleted').innerHTML = del.length ? '<h3 style="margin-top:8px">Recently deleted</h3>' + del.map(([id, q]) => `<div class="item"><div class="grow small">${esc(q.stem.slice(0, 140))}${q.stem.length > 140 ? '…' : ''}<div class="muted">Deleted ${esc(fmtDate(q.deletedAt))}</div></div><button type="button" data-restore="${esc(id)}">Restore</button></div>`).join('') : '';
+    ${u.topics.map(t => { const c = byT[t.id] || 0, lc = t.los.filter(l => loHit[l.code]).length; return `<div class="trow"><span class="tn">${t.id}</span><span>${esc(t.name)}</span><span class="meter"><i style="width:${Math.round(c / max * 100)}%"></i></span><span class="row" style="flex-wrap:nowrap;gap:6px"><span class="cnt">${c} MC${frT[t.id] ? ' · ' + frT[t.id] + ' FRQ' : ''} · ${lc}/${t.los.length} LO</span><button type="button" class="link fit" data-wt="${t.id}">Write</button></span></div>`; }).join('')}</div>`).join('');
+  const del = [...Object.entries(S.q).filter(([, q]) => q.deleted).map(([id, q]) => ({ id, col: 'questions', at: q.deletedAt, text: q.stem })),
+    ...Object.entries(S.frq).filter(([, f]) => f.deleted).map(([id, f]) => ({ id, col: 'frqs', at: f.deletedAt, text: 'Free response: ' + (f.title || str(f.text)) }))]
+    .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 25);
+  $('cDeleted').innerHTML = del.length ? '<h3 style="margin-top:8px">Recently deleted</h3>' + del.map(d => `<div class="item"><div class="grow small">${esc(d.text.slice(0, 140))}${d.text.length > 140 ? '…' : ''}<div class="muted">Deleted ${esc(fmtDate(d.at))}</div></div><button type="button" data-restore="${esc(d.id)}" data-col="${d.col}">Restore</button></div>`).join('') : '';
 }
 async function courseClick(e) {
   const t = e.target;
   if (t.dataset.wt) { const tp = S.topic[t.dataset.wt]; $('wUnit').value = tp.unit; wTopics(); $('wTopic').value = tp.id; wLos(); saveWForm(); location.hash = 'write'; window.scrollTo(0, 0); }
-  if (t.dataset.restore) { await S.db.doc('questions/' + t.dataset.restore).update({ deleted: false, deletedAt: null }).then(() => toast('Restored to the bank.'), () => toast('Couldn’t restore.')); }
+  if (t.dataset.restore) { await S.db.doc((t.dataset.col || 'questions') + '/' + t.dataset.restore).update({ deleted: false, deletedAt: null }).then(() => toast('Restored to the bank.'), () => toast('Couldn’t restore.')); }
   if (t.id === 'cBackup') {
-    const data = { app: 'Business Buddy', exported: new Date().toString(), questions: S.q, sets: S.sets, assessments: S.asm, worksheets: S.ws };
+    const data = { app: 'Business Buddy', exported: new Date().toString(), questions: S.q, sets: S.sets, frqs: S.frq, assessments: S.asm, worksheets: S.ws };
     await download(`business-buddy-backup-${today()}.json`, JSON.stringify(data, null, 1));
   }
 }
@@ -1116,7 +1448,7 @@ function subscribe(col, key) {
   const timer = setTimeout(() => { if (!S.ready[key]) note('Can’t reach the shared bank yet. What you see may be out of date.'); }, 10000);
   S.db.collection(col).onSnapshot(snap => {
     const m = {}; snap.docs.forEach(d => { m[d.id] = d.data(); }); S[key] = m;
-    if (!snap.metadata.fromCache) { clearTimeout(timer); if (!S.ready[key]) { S.ready[key] = true; if (Object.keys(S.ready).length >= 4) note(''); } }
+    if (!snap.metadata.fromCache) { clearTimeout(timer); if (!S.ready[key]) { S.ready[key] = true; if (Object.keys(S.ready).length >= 5) note(''); } }
     if (key === 'asm' && S.curAsm && !S.asm[S.curAsm]) S.curAsm = null;
     renderView();
   }, err => { clearTimeout(timer); note('The shared bank isn’t available right now (' + (err.code || 'error') + '). Reload the page to try again.'); });
@@ -1142,10 +1474,15 @@ async function init() {
   $('wForm').onsubmit = writeGo;
   $('wMore').onsubmit = reviseBatch;
   $('wClear').onclick = () => { S.drafts = []; persistDrafts(); renderDrafts(); };
-  $('wSave').onclick = () => saveDrafts('write');
-  $('wAll').onclick = () => { const all = S.drafts.flatMap(g => g.questions); const v = !all.every(q => q.sel); all.forEach(q => q.sel = v); persistDrafts(); renderDrafts(); };
+  $('wSave').onclick = () => S.wMode === 'frq' ? saveFrqs() : saveDrafts('write');
+  $('wAll').onclick = () => { if (S.wMode === 'frq') { const v = !S.fdrafts.every(f => f.sel); S.fdrafts.forEach(f => f.sel = v); persistDrafts(); return renderDrafts(); } const all = S.drafts.flatMap(g => g.questions); const v = !all.every(q => q.sel); all.forEach(q => q.sel = v); persistDrafts(); renderDrafts(); };
   $('wOut').addEventListener('click', draftClicks(() => S.drafts, renderDrafts, 'wStatus'));
-  $('wOut').addEventListener('submit', e => { const f = e.target.closest('[data-act=revform]'); if (!f) return; e.preventDefault(); const t = str($('r_txt').value); if (t) reviseOne(S.drafts, f.dataset.k, t, renderDrafts, 'wStatus'); });
+  $('wOut').addEventListener('click', frqClicks('draft'));
+  $('bOut').addEventListener('click', frqClicks('bank'));
+  $('wModeM').onclick = () => wMode('mcq'); $('wModeF').onclick = () => wMode('frq');
+  $('bModeM').onclick = () => bMode('mcq'); $('bModeF').onclick = () => bMode('frq');
+  $('wType').onchange = saveWForm; $('wFCount').onchange = saveWForm;
+  $('wOut').addEventListener('submit', e => { const ff = e.target.closest('[data-act=frevform]'); if (ff) { e.preventDefault(); const t = str($('r_txt').value); if (t) reviseFrqs(t, ff.dataset.k); return; } const f = e.target.closest('[data-act=revform]'); if (!f) return; e.preventDefault(); const t = str($('r_txt').value); if (t) reviseOne(S.drafts, f.dataset.k, t, renderDrafts, 'wStatus'); });
   $('iOut').addEventListener('click', draftClicks(() => S.idrafts, renderImports, 'iStatus'));
   $('iOut').addEventListener('submit', e => { const f = e.target.closest('[data-act=revform]'); if (!f) return; e.preventDefault(); const t = str($('r_txt').value); if (t) reviseOne(S.idrafts, f.dataset.k, t, renderImports, 'iStatus'); });
   $('iForm').onsubmit = importGo;
@@ -1180,6 +1517,8 @@ async function init() {
   $('cOut').addEventListener('click', courseClick);
   document.querySelector('[data-view=course] .panel').addEventListener('click', courseClick);
 
+  wMode(S.wMode);
+  $('bModeM').setAttribute('aria-pressed', S.bMode !== 'frq'); $('bModeF').setAttribute('aria-pressed', S.bMode === 'frq');
   route();
 
   const C = window.claude;
@@ -1192,7 +1531,7 @@ async function init() {
     try { const w = await user.can('data.write'); if (w === false) { S.canWrite = false; note('You can browse everything, but saving needs edit access. Ask the owner to share Business Buddy with you as an Editor.'); } } catch {}
   }
   if (!db) { note('The shared bank isn’t available in this view. Open Business Buddy in Claude while signed in.'); renderView(); return; }
-  subscribe('questions', 'q'); subscribe('sets', 'sets'); subscribe('assessments', 'asm'); subscribe('worksheets', 'ws');
+  subscribe('questions', 'q'); subscribe('sets', 'sets'); subscribe('assessments', 'asm'); subscribe('worksheets', 'ws'); subscribe('frqs', 'frq');
   if (!sample) status('wStatus', errMsg({ code: 'no_sample' }), true);
   renderView();
 }
