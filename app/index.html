@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Business Buddy</title>
-<meta name="claude:search" content="Business Buddy is a question and materials workshop for teachers of AP Business with Personal Finance. Teachers write AP-style multiple-choice question sets with Claude, keep them in a shared question bank tagged to the course's learning objectives, import questions from old tests, build paper assessments with answer keys as Word files, and turn course projects into student worksheets or new project ideas. It looks like a clean teaching tool with tabs for Write, Bank, Import, Assessments, Projects, and Course.">
+<meta name="claude:search" content="Business Buddy is a question and materials workshop for teachers of AP Business with Personal Finance. Teachers write AP-style multiple-choice question sets with Claude, keep them in a shared question bank tagged to the course's learning objectives, import questions from old tests, add bar, line, and pie chart figures to scenarios, build paper assessments with answer keys as Word files, and turn course projects into student worksheets or new project ideas kept in a shared library. It looks like a clean teaching tool with tabs for Write, Bank, Import, Assessments, Projects, and Course.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap">
 <style>
@@ -123,6 +123,22 @@ table.data th{background:var(--blue-soft)}
 .tabs2 button[aria-pressed=true]{background:var(--blue);color:var(--blue-ink);border-color:var(--blue)}
 .note{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:12px 14px;font-size:15px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:10px;font-weight:600;z-index:9;max-width:90vw}
+.fig{background:#fff;border:1px solid var(--line);border-radius:8px;margin:12px 0 0;padding:6px;max-width:640px}
+.fig svg{display:block;width:100%;height:auto}
+.cbox{border:1px solid var(--line);border-radius:10px;padding:4px 12px 12px;background:var(--card)}
+.cbox[open]{display:grid;gap:10px}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
+.lcard{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--card);display:grid;gap:8px;align-content:start}
+.lcard.pin{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.lcard h3{font-size:18px}
+.lcard .chips{padding:0}
+.lcard .acts{padding:0}
+.badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--muted);justify-self:start}
+.badge.ws{background:var(--blue-soft);color:var(--blue)}.badge.idea{background:var(--warn-soft);color:var(--warn)}
+.lgroup{margin-top:22px}.lgroup>h3{margin-bottom:10px;display:flex;gap:10px;align-items:baseline}.lgroup>h3 small{font-family:var(--sans);font-size:14px;color:var(--muted);font-weight:400}
+.subtabs{display:flex;gap:6px;margin:0 0 18px;border-bottom:1px solid var(--line)}
+.subtabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 14px}
+.subtabs button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
 .hide{display:none!important}
 details summary{cursor:pointer;font-weight:600;padding:6px 0}
 @media(max-width:600px){table{font-size:13px}}
@@ -155,7 +171,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
           <option value="set">One set sharing a scenario (like the AP exam)</option>
           <option value="single">Standalone questions</option></select></label>
         <label>Scenario data<select id="wData">
-          <option value="auto">Claude decides</option><option value="table">Include a data table</option><option value="text">Text only</option></select></label>
+          <option value="auto">Claude decides</option><option value="chart">Include a chart (bar, line, or pie)</option><option value="table">Include a data table</option><option value="both">A chart and a table</option><option value="text">Text only</option></select></label>
         <label>Skill focus<select id="wSkill"><option value="">Any skill</option></select></label>
         <label>Anything else? <span class="muted">(optional)</span><textarea id="wExtra" placeholder="e.g. Use a food truck business. Include one calculation question on gross profit margin."></textarea></label>
         <label class="chk"><input type="checkbox" id="wDeep"> Think harder (slower, for tricky topics)</label>
@@ -241,7 +257,20 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
   <section data-view="projects">
     <h2>Projects: worksheets and ideas</h2>
     <p class="lead">Start from the CED's Business Canvas or Financial Advisor project, or upload your own project instructions. Make a guided student worksheet, or brainstorm new projects in the same spirit.</p>
-    <div class="grid2">
+    <div class="subtabs" role="group" aria-label="Projects views"><button type="button" id="pTabC" aria-pressed="true">Create</button><button type="button" id="pTabL" aria-pressed="false">Library</button></div>
+    <div id="pLib" class="hide">
+      <div class="panel">
+        <div class="row">
+          <label>Search<input id="lSearch" type="search" placeholder="Title, source, or a code like 3.2.A"></label>
+          <label>Show<select id="lType"><option value="">Worksheets and ideas</option><option value="worksheet">Worksheets</option><option value="idea">Project ideas</option></select></label>
+          <label>Unit<select id="lUnit"><option value="">All units</option></select></label>
+          <label>Group by<select id="lGroup"><option value="source">Source project</option><option value="unit">Unit</option><option value="type">Worksheet or idea</option><option value="none">Nothing (newest first)</option></select></label>
+        </div>
+        <label class="chk"><input type="checkbox" id="lPinned"> Pinned only</label>
+      </div>
+      <div id="lOut"></div>
+    </div>
+    <div class="grid2" id="pCreate">
       <form class="panel" id="pForm">
         <div class="tabs2" role="group" aria-label="What to make">
           <button type="button" id="pModeW" aria-pressed="true">Guided worksheet</button>
@@ -265,7 +294,6 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
       </form>
       <div>
         <div id="pOut"></div>
-        <div style="margin-top:28px"><h3 style="margin-bottom:10px">Saved worksheets</h3><div id="pSaved" class="list"></div></div>
       </div>
     </div>
   </section>
@@ -284,6 +312,7 @@ details summary{cursor:pointer;font-weight:600;padding:6px 0}
   </section>
 </main>
 <div id="toast" class="toast hide" role="status"></div>
+<script src="charts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

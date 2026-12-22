@@ -169,13 +169,14 @@ function normQ(q, fallbackTopic) {
 function normGroups(r, fallbackTopic) {
   return arr(r && r.groups).map(g => {
     const s = g && g.set;
-    const set = s && (str(s.text) || normTable(s.table)) ? { title: str(s.title), text: str(s.text), table: normTable(s.table) } : null;
+    const charts = arr(s && s.charts).map(BBCharts.norm).filter(Boolean).slice(0, 3);
+    const set = s && (str(s.text) || normTable(s.table) || charts.length) ? { title: str(s.title), text: str(s.text), table: normTable(s.table), charts } : null;
     return { key: uid(), set, questions: arr(g && g.questions).map(q => normQ(q, fallbackTopic)).filter(Boolean) };
   }).filter(g => g.questions.length);
 }
 const plainGroup = g => ({ set: g.set, questions: g.questions.map(q => ({ stem: q.stem, choices: q.choices, answer: LET[q.answer], explanation: q.explanation, lo: q.lo, ek: q.ek, skill: q.skill, calc: q.calc })) });
 
-const SCHEMA = `{"groups":[{"set":{"title":"short title","text":"scenario text","table":{"title":"Figure title","columns":["Column 1","Column 2"],"rows":[["a","b"]]}} or null,"questions":[{"stem":"Which of the following ...?","choices":["...","...","...","..."],"answer":"B","explanation":"...","lo":["2.5.A"],"ek":["2.5.A.6"],"skill":"1.B","calc":{"expression":"(140-90)/140*100"} or null}]}]}`;
+const SCHEMA_RAW = `{"groups":[{"set":{"title":"short title","text":"scenario text","table":{"title":"Figure title","columns":["Column 1","Column 2"],"rows":[["a","b"]]} or null,"charts":[CHART] or []} or null,"questions":[{"stem":"Which of the following ...?","choices":["...","...","...","..."],"answer":"B","explanation":"...","lo":["2.5.A"],"ek":["2.5.A.6"],"skill":"1.B","calc":{"expression":"(140-90)/140*100"} or null}]}]}`;
 const RULES = `RULES
 - Exactly four choices per question, written without letters (no "(A)"). Choices are parallel in length and grammar and all plausible. Never "all of the above" or "none of the above".
 - "answer" is the letter of the single best answer. Vary which letter is correct.
@@ -183,13 +184,19 @@ const RULES = `RULES
 - Use fictional businesses and people, realistic U.S. numbers, and the CED's own vocabulary. Stay within the CED's content and exclusion statements.
 - When a question needs arithmetic, set "calc" to {"expression": "..."} using only numbers, + - * / ^ and parentheses, evaluating to the number printed in the correct choice (for a choice of "26%" the expression evaluates to 26; for "$4,500" to 4500). Otherwise "calc": null. Check every calculation twice; build distractors from common student mistakes.
 - "explanation": 1–3 sentences on why the answer is right and the mistake behind the most tempting distractor.
-- A set's "table" (if any) holds the data the questions call "the figure" or "the table"; keep it under 8 rows. No charts or images.`;
+- A set's "table" (if any) holds data the questions refer to; keep it under 8 rows.
+- A set's "charts" (0–2) are figures drawn from your numbers. Each CHART is {"type":"bar"|"hbar"|"stacked"|"line"|"pie","title":"FIGURE 1. ...","xLabel":"...","yLabel":"...","format":"number"|"dollars"|"percent","labels":["..."],"series":[{"name":"...","values":[numbers]}]}. Values are plain numbers (no $ or %), one per label. Use "bar" to compare categories (several series = grouped bars), "hbar" for long category names, "stacked" for parts of a whole across categories, "line" for change over time, "pie" for shares of one whole (one series; values add to 100 when format is "percent"). Up to 8 labels. Refer to them in the text and stems as Figure 1, Figure 2, and make sure every number a question uses can be read from the figure.`;
+const CHART_EX = '{"type":"bar","title":"FIGURE 1. Monthly Subscription Fees","xLabel":"","yLabel":"Fee","format":"dollars","labels":["VistaFlix","OrbioTV"],"series":[{"name":"Basic","values":[7.99,9.99]},{"name":"Premium","values":[15.49,17.99]}]}';
+
+const SCHEMA = SCHEMA_RAW.replace('[CHART]', CHART_EX);
 
 /* ---------- question rendering (drafts, imports, bank) ---------- */
 function tableHTML(t) {
   if (!t) return '';
   return `<div class="scroll"><table class="data">${t.title ? `<caption>${esc(t.title)}</caption>` : ''}<thead><tr>${t.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${t.columns.map((_, i) => `<td>${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+function chartHTML(c) { const s = BBCharts.svg(c); return s ? `<figure class="fig">${s}</figure>` : ''; }
+function figsHTML(set) { return tableHTML(set.table) + (set.charts || []).map(chartHTML).join(''); }
 function chipsHTML(q, ctx) {
   const c = [];
   for (const l of q.lo || []) c.push(`<span class="chip" title="${esc(S.lo[l] ? S.lo[l].text : '')}">${esc(l)}</span>`);
@@ -238,13 +245,24 @@ function setEditorHTML(set, k) {
     <label>Scenario<textarea id="s_text" style="min-height:150px">${esc(set.text)}</textarea></label>
     <label>Table title<input id="s_ttitle" value="${esc(t ? t.title : '')}"></label>
     <label>Table <span class="muted">(first line = column headings; separate cells with | )</span><textarea id="s_table">${esc(tsv)}</textarea></label>
+    ${[0, 1].map(i => chartEditorHTML((set.charts || [])[i], i)).join('')}
     <div class="row"><button type="button" class="pri fit" data-act="ssave" data-k="${esc(k)}">Save scenario</button><button type="button" class="fit" data-act="ecancel">Cancel</button></div>
   </div>`;
+}
+function chartEditorHTML(c, i) {
+  const body = `<div class="row">
+      <label>Chart type<select id="s_ct${i}">${BBCharts.TYPES.map(t => `<option value="${t}" ${c && c.type === t ? 'selected' : ''}>${BBCharts.TYPE_NAMES[t]}</option>`).join('')}</select></label>
+      <label>Numbers are<select id="s_cf${i}">${[['number', 'Plain numbers'], ['dollars', 'Dollars'], ['percent', 'Percents']].map(([v, l]) => `<option value="${v}" ${c && c.format === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <label>Chart title<input id="s_cti${i}" value="${esc(c ? c.title : '')}" placeholder="FIGURE ${i + 1}. ..."></label>
+    <div class="row"><label>Label under the categories<input id="s_cx${i}" value="${esc(c ? c.xLabel : '')}"></label><label>Label along the numbers<input id="s_cy${i}" value="${esc(c ? c.yLabel : '')}"></label></div>
+    <label>Chart data <span class="muted">(first line: "Label | Series name | Series name"; then one line per category. A pie chart uses one series.)</span><textarea id="s_cd${i}" placeholder="Label | Sales\nJanuary | 1200\nFebruary | 1500">${esc(BBCharts.toText(c))}</textarea></label>`;
+  return `<details class="cbox" ${c ? 'open' : ''}><summary>${c ? 'Chart ' + (i + 1) + ': ' + esc(c.title || BBCharts.TYPE_NAMES[c.type]) : 'Add ' + (i ? 'a second' : 'a') + ' chart'}</summary>${body}<p class="small muted" style="margin:0">Clear the data box to remove this chart.</p></details>`;
 }
 function readSetEditor() {
   const lines = $('s_table').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split('|').map(c => c.trim()));
   const table = lines.length > 1 ? { title: str($('s_ttitle').value), columns: lines[0], rows: lines.slice(1) } : null;
-  return { title: str($('s_title').value), text: str($('s_text').value), table };
+  const charts = [0, 1].map(i => BBCharts.fromText({ type: $('s_ct' + i).value, format: $('s_cf' + i).value, title: $('s_cti' + i).value, xLabel: $('s_cx' + i).value, yLabel: $('s_cy' + i).value }, $('s_cd' + i).value)).filter(Boolean);
+  return { title: str($('s_title').value), text: str($('s_text').value), table, charts };
 }
 
 function groupHTML(g, ctx, startNum) {
@@ -257,7 +275,7 @@ function groupHTML(g, ctx, startNum) {
     else h += `<div class="scen">
       <div class="qhead"><input type="checkbox" data-act="gsel" data-g="${esc(gk)}" ${allSel ? 'checked' : ''} aria-label="Select all questions in this set"><h3 style="flex:1">${esc(g.set.title || 'Scenario')}</h3>${ctx !== 'view' ? `<button type="button" class="link" data-act="sedit" data-g="${esc(gk)}">Edit scenario</button>` : ''}</div>
       <div class="muted small" style="margin:2px 0 8px">Questions ${n}–${n + g.questions.length - 1} refer to the following.</div>
-      ${g.set.text ? `<div class="txt">${esc(g.set.text)}</div>` : ''}${tableHTML(g.set.table)}</div>`;
+      ${g.set.text ? `<div class="txt">${esc(g.set.text)}</div>` : ''}${figsHTML(g.set)}</div>`;
   }
   for (const q of g.questions) {
     const k = ctx === 'bank' ? q.id : q.key;
@@ -294,7 +312,7 @@ function writerPrompt() {
   const los = [...$('wLos').querySelectorAll('input:checked')].map(i => i.value);
   const n = +$('wCount').value, fmt = $('wFormat').value, data = $('wData').value, skill = $('wSkill').value, extra = str($('wExtra').value);
   const existing = Object.values(S.q).filter(q => !q.deleted && q.topic === t.id).slice(0, 40).map(q => '- ' + q.stem.slice(0, 160)).join('\n');
-  const dataTxt = data === 'table' ? ', plus a data table the questions use' : data === 'text' ? ' (text only, no table)' : ' (add a data table if it makes the questions better)';
+  const dataTxt = { table: ', plus a data table the questions use', chart: ', plus one or two charts (bar, line, or pie; pick what fits the data) that the questions use', both: ', plus a chart and a data table that the questions use', text: ' (text only, no table or chart)' }[data] || ' (add a data table or chart if it makes the questions better)';
   return `You write multiple-choice questions for teachers of AP Business with Personal Finance (College Board).
 
 COURSE: Unit ${t.unit}, Topic ${t.id} ${t.name}
@@ -310,7 +328,7 @@ ${S.fw.style_key}
 
 TASK: ${fmt === 'set'
     ? `Write ONE set: a shared scenario of about 120–220 words about a fictional business or household${dataTxt}, followed by ${n} questions that all refer to it. Return one group.`
-    : `Write ${n} standalone questions, each its own group with "set": null; put any short scenario (1–3 sentences) in the stem.${data === 'table' ? ' One question should use a small table: give that question a set holding the table.' : ''}`}
+    : `Write ${n} standalone questions, each its own group with "set": null; put any short scenario (1–3 sentences) in the stem.${['table', 'chart', 'both'].includes(data) ? ` One or two questions should use a small ${data === 'table' ? 'table' : 'chart'}: give each such question its own set holding the figure.` : ''}`}
 Difficulty: ${$('wDiff').value}.${skill ? ' Focus on skill ' + skill + '.' : ''}
 ${extra ? 'TEACHER REQUEST: ' + extra : ''}
 ${existing ? 'Don’t repeat these questions already in the bank:\n' + existing : ''}
@@ -433,7 +451,7 @@ async function saveGroups(groups, source) {
     let setId = null;
     if (g.set) {
       const ref = S.db.collection('sets').doc();
-      await ref.set({ title: g.set.title || '', text: g.set.text || '', tableJson: g.set.table ? JSON.stringify(g.set.table) : '', topic: sel[0].topic || '', by: S.me || '', at: Date.now() });
+      await ref.set({ title: g.set.title || '', text: g.set.text || '', tableJson: g.set.table ? JSON.stringify(g.set.table) : '', chartsJson: (g.set.charts || []).length ? JSON.stringify(g.set.charts) : '', topic: sel[0].topic || '', by: S.me || '', at: Date.now() });
       setId = ref.id;
     }
     for (let i = 0; i < sel.length; i++) {
@@ -479,7 +497,7 @@ function bankGroups(filterFn) {
   for (const g of out) g.questions.sort((a, b) => (a.setOrder || 0) - (b.setOrder || 0));
   return out.filter(filterFn).sort((a, b) => Math.max(...b.questions.map(q => q.at || 0)) - Math.max(...a.questions.map(q => q.at || 0)));
 }
-function setOut(s) { let table = null; try { table = s.tableJson ? JSON.parse(s.tableJson) : null; } catch {} return { title: s.title, text: s.text, table }; }
+function setOut(s) { let table = null, charts = []; try { table = s.tableJson ? JSON.parse(s.tableJson) : null; } catch {} try { charts = s.chartsJson ? JSON.parse(s.chartsJson) : []; } catch {} return { title: s.title, text: s.text, table, charts }; }
 function computeUsed() {
   S.usedBy = {};
   for (const [id, a] of Object.entries(S.asm)) for (const q of a.items || []) (S.usedBy[q] = S.usedBy[q] || []).push({ id, title: a.title });
@@ -537,7 +555,7 @@ async function bankClick(e) {
   }
   else if (act === 'ssave') {
     const id = b.closest('.edit').dataset.k; const s = readSetEditor();
-    try { await S.db.doc('sets/' + id).update({ title: s.title, text: s.text, tableJson: s.table ? JSON.stringify(s.table) : '' }); S.editing = null; toast('Scenario updated.'); }
+    try { await S.db.doc('sets/' + id).update({ title: s.title, text: s.text, tableJson: s.table ? JSON.stringify(s.table) : '', chartsJson: s.charts.length ? JSON.stringify(s.charts) : '' }); S.editing = null; toast('Scenario updated.'); }
     catch (err) { toast('Couldn’t save: ' + (err.code || 'error')); }
     renderBank();
   }
@@ -624,7 +642,8 @@ From the test ${src.images ? 'in the attached page images' : 'below'}, extract E
 - Keep each stem and choice word for word (fix only obvious spacing or scanning errors). Drop the choice letters.
 - When several questions share a scenario, passage, or table, put it in that group's "set" (text word for word; tables as "table"). Standalone questions get "set": null.
 - If the test marks the correct answer, use it and set "answer_marked": true. Otherwise choose the best answer and set "answer_marked": false.
-- If a question depends on a picture or chart you can't read, describe it briefly in the set text as [Figure: ...] and set "needs_figure": true.
+- If a question uses a bar, line, or pie chart whose numbers you can read, rebuild it in the set's "charts" (same shape as below). If you can't read a picture or chart, describe it briefly in the set text as [Figure: ...] and set "needs_figure": true.
+- CHART shape: {"type":"bar"|"hbar"|"stacked"|"line"|"pie","title":"...","xLabel":"...","yLabel":"...","format":"number"|"dollars"|"percent","labels":["..."],"series":[{"name":"...","values":[numbers]}]}
 - Skip free-response questions; count them in "skipped_frq".
 - Tag "lo", "ek", and "skill" using ONLY these codes:
 ${loCompact(true)}
@@ -632,7 +651,7 @@ SKILLS: ${S.fw.skills.map(s => s[0] + ' ' + s[1]).join(' | ')}
 - "explanation": one sentence on why the answer is correct.
 - "calc": for a calculation question, {"expression": ...} with only numbers, + - * / ^ and parentheses evaluating to the number in the correct choice; otherwise null.
 
-Reply with only JSON: {"groups":[{"set":{"title":"...","text":"...","table":{"title":"...","columns":["..."],"rows":[["..."]]}} or null,"questions":[{"stem":"...","choices":["...","...","...","..."],"answer":"B","answer_marked":true,"needs_figure":false,"explanation":"...","lo":["..."],"ek":["..."],"skill":"1.A","calc":null}]}],"skipped_frq":0}
+Reply with only JSON: {"groups":[{"set":{"title":"...","text":"...","table":{"title":"...","columns":["..."],"rows":[["..."]]} or null,"charts":[]} or null,"questions":[{"stem":"...","choices":["...","...","...","..."],"answer":"B","answer_marked":true,"needs_figure":false,"explanation":"...","lo":["..."],"ek":["..."],"skill":"1.A","calc":null}]}],"skipped_frq":0}
 ${src.images ? '' : '\nTEST:\n"""\n' + text + '\n"""'}`;
     try {
       const r = await ask(prompt, { signal: busy2.signal, images: src.images });
@@ -687,6 +706,7 @@ function asmGroups(a) {
 function renderAsm() {
   const id = S.curAsm, a = S.asm[id];
   $('aList').classList.add('hide'); $('aDetail').classList.remove('hide');
+  if (!a) { $('aDetail').innerHTML = '<div class="thinking"><span class="dots"></span>Opening the assessment…</div>'; return; }
   if (document.activeElement && ['aTitle', 'aInstr'].includes(document.activeElement.id)) { renderAsmBody(a); return; }
   $('aDetail').innerHTML = `
     <button type="button" class="link" id="aBack">← All assessments</button>
@@ -716,7 +736,7 @@ function renderAsmBody(a) {
     const qs = g.questions.map((q, qi) => `<div class="q"><div class="qhead"><span class="qnum">${start + qi}.</span><div class="stem">${esc(q.stem)}</div><button type="button" class="link danger" data-rm="${esc(q.id)}">Remove</button></div>
       <ol class="ch">${q.choices.map((c, i) => `<li class="${i === q.answer ? 'ok' : ''}">(${LET[i]}) ${esc(c)}${i === q.answer ? ' ✓' : ''}</li>`).join('')}</ol>${chipsHTML({ ...q, suggested: false }, 'asm')}</div>`).join('');
     const mv = `<div class="row" style="justify-content:flex-end;padding:8px 12px 0"><button type="button" class="link fit" data-mv="${gi}:-1" ${gi ? '' : 'disabled'}>Move up</button><button type="button" class="link fit" data-mv="${gi}:1" ${gi < groups.length - 1 ? '' : 'disabled'}>Move down</button></div>`;
-    return `<article class="group">${mv}${g.set ? `<div class="scen"><h3>${esc(g.set.title || 'Scenario')}</h3><div class="muted small">Questions ${start}–${n - 1} refer to the following.</div><div class="txt">${esc(g.set.text)}</div>${tableHTML(g.set.table)}</div>` : ''}${qs}</article>`;
+    return `<article class="group">${mv}${g.set ? `<div class="scen"><h3>${esc(g.set.title || 'Scenario')}</h3><div class="muted small">Questions ${start}–${n - 1} refer to the following.</div><div class="txt">${esc(g.set.text)}</div>${figsHTML(g.set)}</div>` : ''}${qs}</article>`;
   }).join('') : '<div class="empty"><h3>No questions on this assessment yet</h3><p>Go to the <a href="#bank">Bank</a>, select questions, choose this assessment, and select <b>Add selected to assessment</b>.</p></div>';
 }
 const letterRef = /\b(both|neither|all|none)\b.*\b(above|[A-D])\b|\b[A-D] and [A-D]\b/i;
@@ -778,7 +798,12 @@ async function docxKit() {
   const table = (cols, rows, minH) => new D.Table({ width: { size: 100, type: D.WidthType.PERCENTAGE },
     rows: [new D.TableRow({ tableHeader: true, children: cols.map(c => cell(c, true)) }), ...rows.map(r => new D.TableRow({ height: minH ? { value: minH, rule: D.HeightRule.ATLEAST } : undefined, children: cols.map((_, i) => cell(r[i] || '', false)) }))] });
   const doc = children => new D.Document({ styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } }, sections: [{ properties: { page: { margin: { top: 1080, bottom: 1080, left: 1080, right: 1080 } } }, children }] });
-  return { D, P, table, doc, blob: d => D.Packer.toBlob(d) };
+  const chart = async (c, maxW = 480) => {
+    const im = await BBCharts.png(c); if (!im) return null;
+    const w = Math.min(maxW, im.width), h = Math.round(im.height * w / im.width);
+    return new D.Paragraph({ alignment: D.AlignmentType.CENTER, keepNext: true, spacing: { before: 120, after: 160 }, children: [new D.ImageRun({ data: im.data, transformation: { width: w, height: h } })] });
+  };
+  return { D, P, table, doc, chart, blob: d => D.Packer.toBlob(d) };
 }
 async function asmDocx(a, mode) {
   const K = await docxKit(); const { P, table } = K;
@@ -793,6 +818,7 @@ async function asmDocx(a, mode) {
         out.push(P(g.questions.length > 1 ? `Questions ${n} through ${n + g.questions.length - 1} refer to the following.` : `Question ${n} refers to the following.`, { bold: true, before: 200, keep: true }));
         if (g.set.text) for (const para of g.set.text.split(/\n\s*\n/)) out.push(P(para, { keep: true }));
         if (g.set.table) { if (g.set.table.title) out.push(P(g.set.table.title, { bold: true, center: true, keep: true, after: 60 })); out.push(table(g.set.table.columns, g.set.table.rows)); out.push(P('', { after: 120 })); }
+        for (const c of g.set.charts || []) { const im = await K.chart(c); if (im) out.push(im); }
       }
       for (const q of g.questions) {
         out.push(P(`${n}.\t${q.stem}`, { indent: 440, hang: 440, before: 160, keep: true }));
@@ -830,15 +856,15 @@ async function projectSource() {
   if (v === 'upload') {
     const f = $('pFile').files[0]; if (!f) throw { msg: 'Choose your project file.' };
     const r = await fileText(f, false); if (!r.text.trim()) throw { msg: 'No text found in that file.' };
-    return { name: f.name, text: r.text.slice(0, 120000) };
+    return { name: f.name, text: r.text.slice(0, 120000), group: 'upload' };
   }
   const p = S.projects.find(p => p.id === v);
   const secs = [...$('pSecs').querySelectorAll('input:checked')].map(i => p.sections.find(s => s.id === i.value));
   if (!secs.length) throw { msg: 'Check at least one section.' };
-  return { name: `${p.name} (CED): ${secs.map(s => s.title).join('; ')}`, text: secs.map(s => `## ${s.title}\n${s.text}`).join('\n\n').slice(0, 120000) };
+  return { name: `${p.name} (CED): ${secs.map(s => s.title).join('; ')}`, text: secs.map(s => `## ${s.title}\n${s.text}`).join('\n\n').slice(0, 120000), group: p.id };
 }
-const WS_SHAPE = `{"title":"...","subtitle":"...","purpose":"2–3 student-facing sentences","los":["1.1.A"],"skills":["2.A"],"time":"about 2 class periods","sections":[{"heading":"...","intro":"short directions","tasks":[{"prompt":"...","response":{"type":"lines","lines":4}}]}],"teacher_key":[{"task":"3","answer":"sample answer or look-fors"}]}
-"response" is one of {"type":"lines","lines":2-10}, {"type":"table","columns":["..."],"rows":[["given or blank cell", ""]]} (blank cells for students to fill), or {"type":"none"}. Number tasks 1, 2, 3… straight through the worksheet; "task" in teacher_key uses those numbers.`;
+const WS_SHAPE = `{"title":"...","subtitle":"...","purpose":"2–3 student-facing sentences","los":["1.1.A"],"skills":["2.A"],"time":"about 2 class periods","sections":[{"heading":"...","intro":"short directions","tasks":[{"prompt":"...","chart":null,"response":{"type":"lines","lines":4}}]}],"teacher_key":[{"task":"3","answer":"sample answer or look-fors"}]}
+"response" is one of {"type":"lines","lines":2-10}, {"type":"table","columns":["..."],"rows":[["given or blank cell", ""]]} (blank cells for students to fill), or {"type":"none"}. A task may include "chart" (data students read or interpret): ${CHART_EX} with type bar, hbar, stacked, line, or pie; otherwise null. Number tasks 1, 2, 3… straight through the worksheet; "task" in teacher_key uses those numbers.`;
 async function projectGo(e) {
   e.preventDefault(); status('pStatus', '');
   let src; try { src = await projectSource(); } catch (err) { return status('pStatus', err.msg || 'Couldn’t read that file.', true); }
@@ -882,8 +908,8 @@ ${src.text}
   const busy = thinking($('pOut'), mode === 'w' ? (revise ? 'Claude is revising the worksheet' : 'Claude is building the worksheet') : 'Claude is brainstorming');
   try {
     const r = await ask(prompt, { signal: busy.signal });
-    if (mode === 'w') { if (!r || !Array.isArray(r.sections)) throw { code: 'invalid_json' }; S.pDoc = { kind: 'worksheet', source: src.name, ...r }; if (!revise) S.pSavedId = null; }
-    else { if (!r || !Array.isArray(r.ideas)) throw { code: 'invalid_json' }; S.pDoc = { kind: 'ideas', source: src.name, title: 'Project ideas from ' + src.name.split(':')[0], ideas: r.ideas }; S.pSavedId = null; }
+    if (mode === 'w') { if (!r || !Array.isArray(r.sections)) throw { code: 'invalid_json' }; S.pDoc = { ...r, kind: 'worksheet', source: src.name, group: revise ? S.pDoc.group : src.group }; if (!revise) S.pSavedId = null; }
+    else { if (!r || !Array.isArray(r.ideas)) throw { code: 'invalid_json' }; S.pDoc = { kind: 'ideas', source: src.name, group: src.group, title: 'Project ideas from ' + src.name.split(':')[0], ideas: r.ideas }; S.pSavedId = null; }
     store.set('pdoc', S.pDoc);
     status('pStatus', '');
   } catch (err) { status('pStatus', errMsg(err), err.code !== 'cancelled'); }
@@ -893,18 +919,24 @@ const codesChips = (los, skills) => `<div class="chips" style="padding:0">${arr(
 function renderPDoc() {
   const d = S.pDoc, out = $('pOut'); const busy = out.querySelector('.thinking');
   if (!d) { out.innerHTML = `<div class="empty"><h3>Nothing yet</h3><p>Choose a source and a section. The Business Canvas and Financial Advisor projects come straight from the CED.</p></div>`; if (busy) out.prepend(busy); return; }
-  const tools = `<div class="row" style="margin-bottom:12px"><button type="button" class="pri fit" data-p="save" ${S.db && S.canWrite ? '' : 'disabled'}>${S.pSavedId ? 'Save changes' : 'Save'}</button>${d.kind === 'worksheet' ? '<button type="button" class="fit" data-p="word">Download Word</button>' : ''}<button type="button" class="fit" data-p="close">Close</button></div>`;
-  if (d.kind === 'ideas') {
+  const canSave = S.db && S.canWrite;
+  const isIdeas = d.kind !== 'worksheet', fromLib = S.pSavedId && S.ws[S.pSavedId];
+  const unsaved = isIdeas ? arr(d.ideas).filter(it => !it._saved).length : 0;
+  const tools = `<div class="row" style="margin-bottom:12px">${isIdeas
+      ? (fromLib ? '<span class="small muted fit">In the Library</span>' : `<button type="button" class="pri fit" data-p="saveall" ${canSave && unsaved ? '' : 'disabled'}>${unsaved ? `Save ${unsaved > 1 ? 'all ' + unsaved + ' ideas' : 'idea'} to Library` : 'All saved to Library'}</button>`)
+      : `<button type="button" class="pri fit" data-p="save" ${canSave ? '' : 'disabled'}>${fromLib ? 'Save changes' : 'Save to Library'}</button><button type="button" class="fit" data-p="word">Download Word</button>`}
+    <button type="button" class="fit" data-p="lib">Open Library</button><button type="button" class="fit" data-p="close">Close</button></div>`;
+  if (isIdeas) {
     out.innerHTML = tools + `<div class="cards">${arr(d.ideas).map((it, i) => `<div class="idea"><h3>${esc(it.title)}</h3><p style="font-style:italic">${esc(it.hook)}</p><p>${esc(it.summary)}</p>${codesChips(it.los, it.skills)}
       <div class="small"><b>Time:</b> ${esc(it.time)} · <b>Grouping:</b> ${esc(it.grouping)}</div>
       <details><summary>Deliverables, steps, and assessment</summary><ul>${arr(it.deliverables).map(x => `<li>${esc(x)}</li>`).join('')}</ul><ol>${arr(it.steps).map(x => `<li>${esc(x)}</li>`).join('')}</ol><p><b>Assessment:</b> ${esc(it.assessment)}</p></details>
-      <div><button type="button" class="pri" data-p="idea" data-i="${i}">Make a worksheet from this idea</button></div></div>`).join('')}</div>`;
+      <div class="row"><button type="button" class="pri fit" data-p="idea" data-i="${i}">Make a worksheet from this idea</button>${fromLib ? '' : `<button type="button" class="fit" data-p="saveidea" data-i="${i}" ${canSave && !it._saved ? '' : 'disabled'}>${it._saved ? 'Saved ✓' : 'Save idea'}</button>`}</div></div>`).join('')}</div>`;
   } else {
     let n = 0;
     out.innerHTML = tools + `<div class="ws"><h2>${esc(d.title)}</h2>${d.subtitle ? `<div class="muted">${esc(d.subtitle)}</div>` : ''}
       <div class="small muted">${esc(d.time || '')} · Source: ${esc(d.source || '')}</div>${codesChips(d.los, d.skills)}
       <p>${esc(d.purpose)}</p>
-      ${arr(d.sections).map(s => `<div class="sec"><h3>${esc(s.heading)}</h3>${s.intro ? `<p class="muted">${esc(s.intro)}</p>` : ''}${arr(s.tasks).map(t => { n++; const r = t.response || {}; return `<div class="task" data-n="${n}."><div style="white-space:pre-wrap">${esc(t.prompt)}</div>${r.type === 'table' ? tableHTML(normTable({ columns: r.columns, rows: r.rows }) || null) : r.type === 'lines' ? '<div class="lines"></div>'.repeat(Math.min(+r.lines || 3, 4)) : ''}</div>`; }).join('')}</div>`).join('')}
+      ${arr(d.sections).map(s => `<div class="sec"><h3>${esc(s.heading)}</h3>${s.intro ? `<p class="muted">${esc(s.intro)}</p>` : ''}${arr(s.tasks).map(t => { n++; const r = t.response || {}; return `<div class="task" data-n="${n}."><div style="white-space:pre-wrap">${esc(t.prompt)}</div>${t.chart ? chartHTML(t.chart) : ''}${r.type === 'table' ? tableHTML(normTable({ columns: r.columns, rows: r.rows }) || null) : r.type === 'lines' ? '<div class="lines"></div>'.repeat(Math.min(+r.lines || 3, 4)) : ''}</div>`; }).join('')}</div>`).join('')}
       ${arr(d.teacher_key).length ? `<div class="key"><h3>Teacher key</h3>${arr(d.teacher_key).map(k => `<p><b>${esc(k.task)}.</b> ${esc(k.answer)}</p>`).join('')}</div>` : ''}
     </div>
     <form class="panel" id="pRev" style="margin-top:14px"><label>Ask for changes<textarea id="pRevTxt" placeholder="e.g. Add a table for students to compare two suppliers. Make section 2 shorter."></textarea></label><button class="pri fit" type="submit" style="justify-self:start">Revise worksheet</button></form>`;
@@ -916,27 +948,102 @@ async function pClick(e) {
   const b = e.target.closest('[data-p]'); if (!b) return;
   const d = S.pDoc;
   if (b.dataset.p === 'close') { S.pDoc = null; S.pSavedId = null; store.set('pdoc', null); renderPDoc(); }
-  else if (b.dataset.p === 'idea') { const it = d.ideas[+b.dataset.i]; pMode('w'); runWorksheet({ name: 'Project idea: ' + it.title, text: JSON.stringify(it, null, 1) }, 'w'); }
+  else if (b.dataset.p === 'idea') { const it = { ...d.ideas[+b.dataset.i] }; delete it._saved; pMode('w'); runWorksheet({ name: 'Project idea: ' + it.title, text: JSON.stringify(it, null, 1), group: 'idea' }, 'w'); }
+  else if (b.dataset.p === 'lib') pSub('lib');
+  else if (b.dataset.p === 'saveidea' || b.dataset.p === 'saveall') {
+    const idx = b.dataset.p === 'saveidea' ? [+b.dataset.i] : d.ideas.map((_, i) => i).filter(i => !d.ideas[i]._saved);
+    b.disabled = true;
+    try {
+      for (const i of idx) { const it = { ...d.ideas[i] }; delete it._saved; await saveLib({ kind: 'idea', title: it.title || 'Project idea', source: d.source, group: d.group, ideas: [it] }); d.ideas[i]._saved = true; }
+      store.set('pdoc', d); toast(idx.length > 1 ? `Saved ${idx.length} ideas to the Library.` : 'Saved to the Library.');
+    } catch (err) { toast('Couldn’t save: ' + (err.code || 'error')); }
+    renderPDoc();
+  }
   else if (b.dataset.p === 'word') { b.disabled = true; try { await download(`${d.title.replace(/[\\/:*?"<>|]+/g, '')}.docx`, await wsDocx(d)); } catch (err) { toast('Couldn’t make the Word file: ' + (err.message || err)); } b.disabled = false; }
   else if (b.dataset.p === 'save') {
     try {
-      const body = { title: d.title || 'Untitled', kind: d.kind, source: d.source || '', docJson: JSON.stringify(d), by: S.me || '', updated: Date.now() };
-      if (S.pSavedId && S.ws[S.pSavedId]) await S.db.doc('worksheets/' + S.pSavedId).update(body);
-      else { const ref = S.db.collection('worksheets').doc(); await ref.set({ ...body, at: Date.now() }); S.pSavedId = ref.id; }
-      toast('Saved. Your colleagues can open it too.'); renderPDoc();
+      S.pSavedId = await saveLib(d, S.pSavedId);
+      toast('Saved to the Library. Your colleagues can open it too.'); renderPDoc();
     } catch (err) { toast('Couldn’t save: ' + (err.code || 'error')); }
   }
 }
-function renderSaved() {
-  const list = Object.entries(S.ws).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
-  $('pSaved').innerHTML = list.length ? list.map(([id, w]) => `<div class="item"><div class="grow"><b>${esc(w.title)}</b><div class="small muted">${w.kind === 'ideas' ? 'Project ideas' : 'Worksheet'} · ${esc(nameOf(w.by))} · ${esc(fmtDate(w.updated))}</div></div><button type="button" data-wo="${esc(id)}">Open</button><button type="button" class="link danger" data-wd="${esc(id)}">Delete</button></div>`).join('')
-    : '<p class="muted small">Saved worksheets and idea lists appear here for everyone.</p>';
-  loadNames(list.map(([, w]) => w.by));
+/* ---------- PROJECTS LIBRARY ---------- */
+const LGROUPS = { canvas: 'Business Canvas Project', advisor: 'Financial Advisor Project', upload: 'Your uploaded projects', idea: 'Built from project ideas' };
+function groupOf(w) { if (w.group && LGROUPS[w.group]) return w.group; const s = w.source || ''; return /Business Canvas/.test(s) ? 'canvas' : /Financial Advisor/.test(s) ? 'advisor' : /^Project idea/.test(s) ? 'idea' : 'upload'; }
+const kindOf = w => w.kind === 'worksheet' ? 'worksheet' : 'idea';
+async function saveLib(d, existingId) {
+  const los = [...new Set(arr(d.kind === 'worksheet' ? d.los : arr(d.ideas).flatMap(i => arr(i.los))).map(codeOf).filter(c => S.lo[c]))];
+  const body = { title: d.title || 'Untitled', kind: kindOf(d), group: groupOf(d), source: d.source || '', los, units: [...new Set(los.map(c => c[0]))], docJson: JSON.stringify(d), updated: Date.now() };
+  if (existingId && S.ws[existingId]) { await S.db.doc('worksheets/' + existingId).update(body); return existingId; }
+  const ref = S.db.collection('worksheets').doc(); await ref.set({ ...body, pinned: false, by: S.me || '', at: Date.now() }); return ref.id;
 }
-async function savedClick(e) {
-  const t = e.target;
-  if (t.dataset.wo) { try { S.pDoc = JSON.parse(S.ws[t.dataset.wo].docJson); S.pSavedId = t.dataset.wo; renderPDoc(); $('pOut').scrollIntoView({ behavior: 'smooth' }); } catch { toast('That item couldn’t be opened.'); } }
-  if (t.dataset.wd) { if (t.dataset.sure) { await S.db.doc('worksheets/' + t.dataset.wd).delete().catch(() => toast('Couldn’t delete.')); } else { t.dataset.sure = '1'; t.textContent = 'Select again to delete'; } }
+function pSub(v) {
+  S.pSub = v; store.set('psub', v);
+  $('pTabC').setAttribute('aria-pressed', v !== 'lib'); $('pTabL').setAttribute('aria-pressed', v === 'lib');
+  $('pCreate').classList.toggle('hide', v === 'lib'); $('pLib').classList.toggle('hide', v !== 'lib');
+  if (v === 'lib') renderLib(); else renderPDoc();
+}
+function libItems() {
+  return Object.entries(S.ws).map(([id, w]) => {
+    let los = arr(w.los);
+    if (!los.length) { try { const d = JSON.parse(w.docJson); los = [...new Set(arr(d.kind === 'worksheet' ? d.los : arr(d.ideas).flatMap(i => arr(i.los))).map(codeOf).filter(c => S.lo[c]))]; } catch {} }
+    let count = 1; if (kindOf(w) === 'idea') { try { count = arr(JSON.parse(w.docJson).ideas).length || 1; } catch {} }
+    return { id, ...w, kind: kindOf(w), group: groupOf(w), los, units: [...new Set(los.map(c => c[0]))], count };
+  });
+}
+function renderLib() {
+  const items = libItems();
+  $('pTabL').textContent = `Library (${items.length})`;
+  if (S.pSub !== 'lib') return;
+  if (S.lRename && document.activeElement && document.activeElement.id === 'lRename') return;
+  const term = str($('lSearch').value).toLowerCase(), type = $('lType').value, unit = $('lUnit').value, pinned = $('lPinned').checked, by = $('lGroup').value;
+  const shown = items.filter(w => (!type || w.kind === type) && (!unit || w.units.includes(unit)) && (!pinned || w.pinned)
+    && (!term || [w.title, w.source, ...w.los].join(' ').toLowerCase().includes(term)))
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updated || 0) - (a.updated || 0));
+  const keyFns = {
+    source: w => [w.group, LGROUPS[w.group]],
+    unit: w => w.units.length ? [w.units[0], unitLabel(S.fw.units.find(u => u.id === w.units[0]))] : ['z', 'No unit tagged'],
+    type: w => w.kind === 'worksheet' ? ['a', 'Worksheets'] : ['b', 'Project ideas'],
+    none: () => ['', '']
+  };
+  const groups = new Map();
+  for (const w of shown) { const [k, label] = keyFns[by](w); if (!groups.has(k)) groups.set(k, { label, items: [] }); groups.get(k).items.push(w); }
+  const order = by === 'source' ? Object.keys(LGROUPS) : [...groups.keys()].sort();
+  const card = w => `<div class="lcard ${w.pinned ? 'pin' : ''}">
+      <span class="badge ${w.kind === 'worksheet' ? 'ws' : 'idea'}">${w.kind === 'worksheet' ? 'Worksheet' : w.count > 1 ? w.count + ' project ideas' : 'Project idea'}${w.pinned ? ' · Pinned' : ''}</span>
+      ${S.lRename === w.id ? `<form class="row" data-l="rensave" data-id="${esc(w.id)}"><input id="lRename" value="${esc(w.title)}" aria-label="New title"><button class="pri fit" type="submit">Save</button><button class="fit" type="button" data-l="rencancel">Cancel</button></form>` : `<h3>${esc(w.title)}</h3>`}
+      <div class="small muted">${by !== 'source' ? esc(LGROUPS[w.group]) + ' · ' : ''}${esc(nameOf(w.by))} · ${esc(fmtDate(w.updated))}</div>
+      ${w.los.length ? `<div class="chips">${w.los.slice(0, 6).map(c => `<span class="chip" title="${esc(S.lo[c] ? S.lo[c].text : '')}">${esc(c)}</span>`).join('')}${w.los.length > 6 ? `<span class="chip grey">+${w.los.length - 6}</span>` : ''}</div>` : ''}
+      <div class="acts"><button type="button" class="pri" data-l="open" data-id="${esc(w.id)}">Open</button><button type="button" class="link" data-l="pin" data-id="${esc(w.id)}">${w.pinned ? 'Unpin' : 'Pin'}</button><button type="button" class="link" data-l="ren" data-id="${esc(w.id)}">Rename</button><button type="button" class="link danger" data-l="del" data-id="${esc(w.id)}">Delete</button></div>
+    </div>`;
+  $('lOut').innerHTML = !items.length ? '<div class="empty" style="margin-top:18px"><h3>The Library is empty</h3><p>Make a worksheet or brainstorm ideas on <b>Create</b>, then save it. Everything saved is shared with your colleagues.</p></div>'
+    : !shown.length ? '<div class="empty" style="margin-top:18px"><h3>Nothing matches</h3><p>Try clearing a filter.</p></div>'
+    : order.filter(k => groups.has(k)).map(k => { const g = groups.get(k); return `<div class="lgroup">${g.label ? `<h3>${esc(g.label)} <small>${g.items.length}</small></h3>` : ''}<div class="lgrid">${g.items.map(card).join('')}</div></div>`; }).join('');
+  loadNames(items.map(w => w.by));
+}
+async function libClick(e) {
+  const b = e.target.closest('[data-l]'); if (!b || b.tagName === 'FORM') return;
+  const id = b.dataset.id, w = S.ws[id];
+  if (b.dataset.l === 'open') {
+    try { S.pDoc = JSON.parse(w.docJson); if (S.pDoc.kind !== 'worksheet') S.pDoc.ideas = arr(S.pDoc.ideas).map(it => ({ ...it, _saved: true })); S.pSavedId = id; store.set('pdoc', S.pDoc); pSub('create'); $('pCreate').scrollIntoView({ behavior: 'smooth' }); }
+    catch { toast('That item couldn’t be opened.'); }
+  }
+  else if (b.dataset.l === 'pin') await S.db.doc('worksheets/' + id).update({ pinned: !w.pinned }).catch(() => toast('Couldn’t pin.'));
+  else if (b.dataset.l === 'ren') { S.lRename = id; renderLib(); const r = $('lRename'); if (r) { r.focus(); r.select(); } }
+  else if (b.dataset.l === 'rencancel') { S.lRename = null; renderLib(); }
+  else if (b.dataset.l === 'del') {
+    if (b.dataset.sure) { await S.db.doc('worksheets/' + id).delete().catch(() => toast('Couldn’t delete.')); if (S.pSavedId === id) S.pSavedId = null; }
+    else { b.dataset.sure = '1'; b.textContent = 'Select again to delete'; }
+  }
+}
+async function libRename(e) {
+  const f = e.target.closest('[data-l=rensave]'); if (!f) return; e.preventDefault();
+  const t = str($('lRename').value), id = f.dataset.id; S.lRename = null;
+  if (t) {
+    try { const d = JSON.parse(S.ws[id].docJson); d.title = t; if (arr(d.ideas).length === 1) d.ideas[0].title = t; await S.db.doc('worksheets/' + id).update({ title: t, docJson: JSON.stringify(d) }); if (S.pSavedId === id && S.pDoc) S.pDoc.title = t; }
+    catch { toast('Couldn’t rename.'); }
+  }
+  renderLib();
 }
 async function wsDocx(d) {
   const K = await docxKit(); const { P, table } = K; const out = [];
@@ -951,7 +1058,8 @@ async function wsDocx(d) {
     if (s.intro) out.push(P(s.intro, { italic: true, keep: true }));
     for (const t of arr(s.tasks)) {
       n++; const r = t.response || {};
-      out.push(P(`${n}.\t${t.prompt}`, { indent: 440, hang: 440, before: 120, keep: r.type !== 'none' }));
+      out.push(P(`${n}.\t${t.prompt}`, { indent: 440, hang: 440, before: 120, keep: r.type !== 'none' || !!t.chart }));
+      if (t.chart) { const im = await K.chart(t.chart, 440); if (im) out.push(im); }
       if (r.type === 'lines') for (let i = 0; i < Math.min(+r.lines || 3, 12); i++) out.push(P('', { line: true, before: 280, after: 0 }));
       if (r.type === 'table') { const tb = normTable({ columns: r.columns, rows: r.rows }); if (tb) { out.push(table(tb.columns, tb.rows, 480)); out.push(P('', { after: 60 })); } }
     }
@@ -993,7 +1101,7 @@ function renderView() {
   else if (v === 'bank') renderBank();
   else if (v === 'import') renderImports();
   else if (v === 'assessments') S.curAsm ? renderAsm() : renderAsmList();
-  else if (v === 'projects') { renderPDoc(); renderSaved(); }
+  else if (v === 'projects') { renderLib(); if (S.pSub !== 'lib') renderPDoc(); }
   else if (v === 'course') renderCourse();
 }
 function route() {
@@ -1063,7 +1171,12 @@ async function init() {
   $('pSrc').onchange = pSrc;
   $('pForm').onsubmit = projectGo;
   $('pOut').addEventListener('click', pClick);
-  $('pSaved').addEventListener('click', savedClick);
+  $('lOut').addEventListener('click', libClick);
+  $('lOut').addEventListener('submit', libRename);
+  $('pTabC').onclick = () => pSub('create'); $('pTabL').onclick = () => pSub('lib');
+  for (const id of ['lSearch', 'lType', 'lUnit', 'lGroup', 'lPinned']) $(id).addEventListener(id === 'lSearch' ? 'input' : 'change', renderLib);
+  $('lUnit').innerHTML = '<option value="">All units</option>' + S.fw.units.map(u => `<option value="${u.id}">${esc(unitLabel(u))}</option>`).join('');
+  S.pSub = store.get('psub', 'create'); pSub(S.pSub);
   $('cOut').addEventListener('click', courseClick);
   document.querySelector('[data-view=course] .panel').addEventListener('click', courseClick);
 
