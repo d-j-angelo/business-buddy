@@ -6,5 +6,10 @@
   "files": [
     "dist",
     "README.md"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/d-j-angelo/business-buddy.git"
+  },
+  "homepage": "https://github.com/d-j-angelo/business-buddy#readme"
 }
